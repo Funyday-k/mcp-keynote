@@ -1,6 +1,6 @@
 # Keynote MCP
 
-Edit native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server uses Apple Events for document checks and coordinated writes to the Keynote archive. It sends no keystrokes or mouse clicks in background mode.
+Edit native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server uses Apple Events for document checks and coordinated writes to the Keynote archive. It sends no keystrokes or mouse clicks.
 
 ## Set up background mode
 
@@ -13,15 +13,14 @@ uv sync --locked
 pwd
 ```
 
-In your MCP client, replace `/absolute/path/mcp-keynote` with the path printed by `pwd`. For Codex, use this entry in `~/.codex/config.toml`. If a proxy manages the server, set the command and environment there instead.
+In your MCP client, replace `/absolute/path/mcp-keynote` with the path printed by `pwd`. For Codex, use this entry in `~/.codex/config.toml`. If a proxy manages the server, set the command there instead.
 
 ```toml
 [mcp_servers.keynote-mcp]
 command = "/absolute/path/mcp-keynote/.venv/bin/keynote-mcp"
-env = { KEYNOTE_MCP_BACKGROUND_ONLY = "1" }
 ```
 
-Reconnect and check that [11 tools](docs/TOOL_MATRIX.md) appear. **Keep the flag set.** An unconfigured checkout also exposes legacy commands that can bring Keynote forward.
+Keynote MCP runs **only in the background**. No mode flag is needed. Reconnect and verify the [11 tools](docs/TOOL_MATRIX.md). Unlisted calls are rejected even if a client has cached an older schema.
 
 ## Edit an open presentation
 

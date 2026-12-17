@@ -1,6 +1,6 @@
 ## Change
 
-Describe the user-visible result and affected tools or modes.
+Describe the user-visible result and affected tools or file operations.
 
 ## Verification
 

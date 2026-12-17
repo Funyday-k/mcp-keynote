@@ -3,9 +3,9 @@
 ## Unreleased
 
 - Added [background editing](README.md) for native equations, text, shapes, layers and slide layout. Live edits update saved presentations in place.
-- Added offline equation reads and copy-based writes. Existing inline formulas can be edited in either mode.
-- Added `KEYNOTE_MCP_BACKGROUND_ONLY=1` to restrict discovery and dispatch to [11 tools](docs/TOOL_MATRIX.md).
-- Documented background setup, write checks and recovery. Legacy tools include table editing and custom theme files.
+- Added offline equation reads and copy-based writes. Existing inline formulas can be edited in place or in a new file.
+- Removed foreground commands, UI automation and the mode switch. All entry points expose the same [11 tools](docs/TOOL_MATRIX.md).
+- Removed unused network and image dependencies.
 
 ## Earlier releases
 

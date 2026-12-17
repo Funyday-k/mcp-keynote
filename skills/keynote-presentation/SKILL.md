@@ -9,7 +9,7 @@ metadata:
 
 # Edit a Keynote presentation
 
-Prefer the [background tools](../../docs/TOOL_MATRIX.md). Keep the current app, slide selection and clipboard undisturbed. Never switch to foreground automation to resolve a missing tool.
+Use only the [background tools](../../docs/TOOL_MATRIX.md). Keep the current app, slide selection and clipboard undisturbed. Never switch to foreground automation to resolve a missing tool.
 
 1. Identify the saved open file with `list_native_presentations`. If the path is ambiguous, resolve it before writing. Slide numbers start at 1.
 2. For [math](../../docs/NATIVE_EQUATIONS.md), inspect the slide with `inspect_live_equations`. Insert at a unique anchor or update a returned target using its exact source. Live edits write immediately.

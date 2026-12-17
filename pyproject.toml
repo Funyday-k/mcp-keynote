@@ -20,7 +20,6 @@ keywords = [
     "keynote",
     "mcp",
     "model-context-protocol",
-    "applescript",
     "automation",
     "presentation",
     "macos",
@@ -39,8 +38,6 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.28,<2",
-    "aiohttp>=3.9",
-    "aiofiles>=23.0",
 ]
 
 [dependency-groups]
@@ -50,9 +47,7 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.8",
     "mypy>=1.13",
-    "types-aiofiles",
     "pre-commit>=4.0",
-    "pillow>=10",  # integration tests measure rendered text pixels in slide exports
 ]
 
 [project.urls]
@@ -90,24 +85,15 @@ allowed-confusables = ["’"]
 [tool.ruff.lint.per-file-ignores]
 # S108: unit tests use literal /tmp paths as opaque strings (never written to)
 "tests/*" = ["S101", "S603", "S108"]
-# S608: AppleScript source in f-strings trips the SQL-injection heuristic
-"src/keynote_mcp/tools/content.py" = ["S608"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
 files = ["src"]
 
-[[tool.mypy.overrides]]
-module = ["aiohttp.*", "aiofiles.*"]
-ignore_missing_imports = true
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not keynote' --strict-markers --strict-config"
-markers = [
-    "keynote: integration tests that drive a real Keynote.app (deselected by default; run with -m keynote)",
-]
+addopts = "--strict-markers --strict-config"
 asyncio_mode = "auto"
 
 [tool.coverage.run]

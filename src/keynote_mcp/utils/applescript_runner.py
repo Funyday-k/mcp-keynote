@@ -1,186 +1,96 @@
-"""AppleScript execution for Keynote-MCP.
+"""Only read saved document paths and already visible slide state."""
 
-All user-controlled strings are passed to osascript as argv (``osascript -
-arg1 arg2 …`` with an ``on run argv`` handler in the script), never
-interpolated into AppleScript source. Numeric values may be interpolated by
-callers only after strict validation.
-"""
-
-import logging
+import math
 import os
 import subprocess
 
-from .error_handler import (
-    AppleScriptError,
-    AppleScriptTimeout,
-    FileOperationError,
-    handle_applescript_error,
-)
-
-logger = logging.getLogger(__name__)
+from .error_handler import AppleScriptError, AppleScriptTimeout, ParameterError
 
 DEFAULT_TIMEOUT = 30.0
 
-# A wedged AppleEvent queue (e.g. after an AppleScript `open` of a file
-# outside Keynote's sandbox container, or an unanswered modal sheet) makes
-# EVERY Apple event hang. The probe must answer well inside this bound if the
-# queue is healthy.
-PROBE_TIMEOUT = 3.0
+_SESSION = """
+on run argv
+    set wanted to item 1 of argv
+    set pageIndex to (item 2 of argv) as integer
+    if not (application id "com.apple.Keynote" is running) then error "Open Keynote first."
+    tell application id "com.apple.Keynote"
+        repeat with d in documents
+            set candidate to ""
+            try
+                set candidate to POSIX path of (file of d as alias)
+            end try
+            considering case
+                if candidate is wanted then
+                    if modified of d then error "Unsaved edits in Keynote. Save before using background equations."
+                    set pg to current slide of d
+                    set currentNumber to slide number of pg
+                    if pageIndex is 0 then return (id of d as text) & "|-1|" & currentNumber & "||"
+                    if pageIndex > (count of slides of d) then error "Invalid slide number."
+                    if currentNumber is not pageIndex then return (id of d as text) & "|-1|" & currentNumber & "||"
+                    set stateInfo to (id of d as text) & "|" & (count of images of pg) & "|"
+                    repeat with img in (get images of pg)
+                        set stateInfo to stateInfo & (width of img as text) & "," & (height of img as text) & ";"
+                    end repeat
+                    set plainContents to ""
+                    repeat with txt in (get text items of pg)
+                        set plainContents to plainContents & linefeed & (object text of txt as text) & linefeed
+                    end repeat
+                    return stateInfo & "|" & plainContents & "|"
+                end if
+            end considering
+        end repeat
+    end tell
+    error "No open Keynote document at that path."
+end run
+"""
 
-_WEDGE_RECOVERY = (
-    "Keynote's AppleEvent queue appears wedged: a trivial probe event timed "
-    "out, so every Apple event will hang until Keynote restarts. Recovery: "
-    "force-quit Keynote (`killall Keynote` - the scripted quit is itself an "
-    "Apple event and would hang), reopen it, then reload documents with "
-    "open_presentation. This state usually follows a blocked modal dialog or "
-    "an attempt to open a file outside Keynote's sandbox container."
-)
-
-
-def _env_timeout() -> float:
-    raw = os.environ.get("KEYNOTE_MCP_TIMEOUT", "")
-    try:
-        value = float(raw)
-        return value if value > 0 else DEFAULT_TIMEOUT
-    except ValueError:
-        return DEFAULT_TIMEOUT
+_OPEN_FILES = """
+if not (application id "com.apple.Keynote" is running) then return ""
+tell application id "com.apple.Keynote"
+    set paths to ""
+    repeat with d in documents
+        try
+            set p to POSIX path of (file of d as alias)
+            if p does not contain linefeed and p does not contain return then
+                set paths to paths & p & linefeed
+            end if
+        end try
+    end repeat
+    return paths
+end tell
+"""
 
 
 class AppleScriptRunner:
-    """Runs AppleScript through osascript with bounded timeouts."""
+    """Execute a fixed document query with a bounded timeout and no UI fallback."""
 
-    # Shared across instances: once one call discovers the wedge, every other
-    # tool class fails fast instead of burning its full timeout.
-    _queue_wedged = False
-
-    def __init__(self, timeout: float | None = None):
-        self.timeout = timeout if timeout is not None else _env_timeout()
-
-    def _probe_queue_ok(self) -> bool:
-        """Cheap health check of Keynote's AppleEvent queue.
-
-        Returns True when Keynote is not running (nothing to wedge) or when it
-        answers a trivial Apple event within PROBE_TIMEOUT; False when the
-        probe itself hangs - the signature of a wedged queue.
-        """
+    def __init__(self) -> None:
         try:
-            running = subprocess.run(
-                ["/usr/bin/pgrep", "-x", "Keynote"],
-                capture_output=True,
-                text=True,
-                timeout=5.0,
-            )
-            if running.returncode != 0:
-                return True
-            subprocess.run(
-                ["/usr/bin/osascript", "-e", 'tell application "Keynote" to count documents'],
-                capture_output=True,
-                text=True,
-                timeout=PROBE_TIMEOUT,
-            )
-            return True
-        except subprocess.TimeoutExpired:
-            return False
-        except OSError:
-            # Can't run the probe at all; don't mask the original failure.
-            return True
+            value = float(os.getenv("KEYNOTE_MCP_TIMEOUT", ""))
+        except ValueError:
+            value = DEFAULT_TIMEOUT
+        self.timeout = value if math.isfinite(value) and value > 0 else DEFAULT_TIMEOUT
 
     def run(self, script: str, *argv: str, timeout: float | None = None) -> str:
-        """Execute AppleScript source, passing ``argv`` as run-handler arguments.
-
-        Scripts that receive arguments must declare ``on run argv``. Arguments
-        reach the script uninterpreted, so quotes/backslashes/newlines in user
-        input cannot alter the script.
-        """
-        if AppleScriptRunner._queue_wedged:
-            if self._probe_queue_ok():
-                AppleScriptRunner._queue_wedged = False
-            else:
-                raise AppleScriptError(_WEDGE_RECOVERY)
-
-        args = [str(a) for a in argv]
-        effective_timeout = timeout if timeout is not None else self.timeout
+        if not ((script == _OPEN_FILES and not argv) or (script == _SESSION and len(argv) == 2)):
+            raise ParameterError("Only fixed read-only Keynote queries are allowed.")
         try:
-            result = subprocess.run(  # noqa: S603 - fixed executable, script via stdin
-                ["/usr/bin/osascript", "-", *args],
+            result = subprocess.run(  # noqa: S603
+                ["/usr/bin/osascript", "-", *argv],
                 input=script,
                 capture_output=True,
                 text=True,
-                timeout=effective_timeout,
+                timeout=self.timeout if timeout is None else timeout,
             )
         except subprocess.TimeoutExpired:
-            if not self._probe_queue_ok():
-                AppleScriptRunner._queue_wedged = True
-                raise AppleScriptTimeout(
-                    f"osascript timed out after {effective_timeout:.0f}s. {_WEDGE_RECOVERY}"
-                ) from None
             raise AppleScriptTimeout(
-                f"osascript timed out after {effective_timeout:.0f}s. A modal dialog in "
-                "Keynote (save sheet, 'What's New' window, missing-font alert) may be "
-                "blocking automation - switch to Keynote and dismiss any open dialog."
+                "Keynote did not respond. Check for a modal dialog and inspect before retrying."
             ) from None
-        except OSError as e:
-            raise AppleScriptError(f"Failed to execute osascript: {e}") from e
-
-        if result.returncode != 0:
-            handle_applescript_error(result.stderr)
-            # handle_applescript_error always raises for non-empty stderr;
-            # guard against an empty stderr with a non-zero exit.
-            raise AppleScriptError(
-                f"osascript exited with status {result.returncode} and no error output"
-            )
+        except OSError as exc:
+            raise AppleScriptError(f"Failed to read Keynote state: {exc}") from exc
+        if result.returncode:
+            error = result.stderr.strip()
+            if "(-1743)" in error:
+                raise AppleScriptError("Allow the MCP host Automation access to Keynote.")
+            raise AppleScriptError(error or f"osascript exited with status {result.returncode}")
         return result.stdout.strip()
-
-    # Backwards-compatible name used throughout the tool classes for scripts
-    # that take no user-controlled strings.
-    def run_inline_script(self, script_code: str, timeout: float | None = None) -> str:
-        return self.run(script_code, timeout=timeout)
-
-    def open_in_keynote(self, file_path: str) -> None:
-        """Open a file in Keynote via LaunchServices, like a double-click.
-
-        LaunchServices grants Keynote a per-file sandbox extension; a direct
-        AppleScript ``open`` of a file outside Keynote's sandbox container
-        wedges the whole AppleEvent queue (zero windows, every later event
-        timing out), so that path must never be used.
-        """
-        try:
-            result = subprocess.run(  # noqa: S603 - fixed executable, validated path
-                ["/usr/bin/open", "-a", "Keynote", file_path],
-                capture_output=True,
-                text=True,
-                timeout=15.0,
-            )
-        except subprocess.TimeoutExpired:
-            raise FileOperationError(f"LaunchServices timed out opening {file_path}") from None
-        except OSError as e:
-            raise FileOperationError(f"Failed to run /usr/bin/open: {e}") from e
-        if result.returncode != 0:
-            raise FileOperationError(
-                f"LaunchServices could not open {file_path}: "
-                f"{result.stderr.strip() or 'unknown error'}"
-            )
-
-    def check_keynote_running(self) -> bool:
-        """Check if Keynote is running (via System Events)."""
-        script = """
-        tell application "System Events"
-            return (name of processes) contains "Keynote"
-        end tell
-        """
-        try:
-            return self.run(script).lower() == "true"
-        except AppleScriptError:
-            return False
-
-    def launch_keynote(self) -> None:
-        """Launch the Keynote application."""
-        self.run('tell application "Keynote" to activate')
-
-    def quit_keynote(self) -> None:
-        """Quit the Keynote application."""
-        self.run('tell application "Keynote" to quit')
-
-    def get_keynote_version(self) -> str:
-        """Get the Keynote version."""
-        return self.run('tell application "Keynote" to return version')

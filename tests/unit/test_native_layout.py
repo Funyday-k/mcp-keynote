@@ -243,7 +243,6 @@ def test_vertical_gap_and_align():
 
 
 async def test_background_mode_rejects_direct_ui_calls(monkeypatch):
-    monkeypatch.setenv("KEYNOTE_MCP_BACKGROUND_ONLY", "1")
     server = KeynoteMCPServer()
     names = {tool.name for tool in server.all_tools()}
     assert (

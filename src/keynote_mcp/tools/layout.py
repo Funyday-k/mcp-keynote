@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from mcp.types import TextContent, Tool
 
-from ..utils.applescript_runner import AppleScriptRunner
+from ..utils.applescript_runner import _OPEN_FILES, AppleScriptRunner
 from ..utils.iwa import check
 from ..utils.layout_archive import OPTIONS, Layout, Op
 from ..utils.live_equations import _commit, _compile, _sha, _state, document_lock
@@ -178,23 +178,6 @@ def execute(
             )
         except (BadZipFile, OSError) as exc:
             raise ValueError(f"Cannot process Keynote file: {exc}") from exc
-
-
-_OPEN_FILES = """
-if not (application id "com.apple.Keynote" is running) then return ""
-tell application id "com.apple.Keynote"
-    set paths to ""
-    repeat with d in documents
-        try
-            set p to POSIX path of (file of d as alias)
-            if p does not contain linefeed and p does not contain return then
-                set paths to paths & p & linefeed
-            end if
-        end try
-    end repeat
-    return paths
-end tell
-"""
 
 
 class LayoutTools:
