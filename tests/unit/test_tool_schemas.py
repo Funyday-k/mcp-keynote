@@ -6,7 +6,9 @@ import pytest
 
 from keynote_mcp.tools.content import ContentTools
 from keynote_mcp.tools.deck import DeckTools
+from keynote_mcp.tools.equations import EquationTools
 from keynote_mcp.tools.export import ExportTools
+from keynote_mcp.tools.layout import LayoutTools
 from keynote_mcp.tools.objects import ObjectTools
 from keynote_mcp.tools.presentation import PresentationTools
 from keynote_mcp.tools.slide import SlideTools
@@ -16,8 +18,10 @@ _TOOL_CLASSES = (
     PresentationTools,
     SlideTools,
     ContentTools,
+    LayoutTools,
     ObjectTools,
     DeckTools,
+    EquationTools,
     ExportTools,
     UnsplashTools,
 )
@@ -77,8 +81,8 @@ def test_schema_properties_match_method_signature(tools_with_owners):
 
 def test_expected_tool_count(tools):
     # 59 at v3.0.0; +export_assets (Task 4) +styled_line (Task 5) = 61;
-    # +edit_table = 62.
-    assert len(tools) == 62
+    # +edit_table = 62, plus four live and four saved-file equation tools and three native layout tools.
+    assert len(tools) == 73
 
 
 def test_tool_names_unique(tools):
@@ -180,8 +184,10 @@ async def test_dispatch_forwards_every_schema_argument(monkeypatch, mock_subproc
                 server.presentation_tools,
                 server.slide_tools,
                 server.content_tools,
+                server.layout_tools,
                 server.object_tools,
                 server.deck_tools,
+                server.equation_tools,
                 server.export_tools,
                 server.unsplash_tools,
             )

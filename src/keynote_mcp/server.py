@@ -18,7 +18,9 @@ from mcp.types import EmbeddedResource, ImageContent, TextContent, Tool
 from .tools import (
     ContentTools,
     DeckTools,
+    EquationTools,
     ExportTools,
+    LayoutTools,
     ObjectTools,
     PresentationTools,
     SlideTools,
@@ -78,13 +80,16 @@ class KeynoteMCPServer:
         self.presentation_tools = PresentationTools()
         self.slide_tools = SlideTools()
         self.content_tools = ContentTools()
+        self.equation_tools = EquationTools()
         self.export_tools = ExportTools()
+        self.layout_tools = LayoutTools()
+        self.background_only = os.getenv("KEYNOTE_MCP_BACKGROUND_ONLY") == "1"
         self.object_tools = ObjectTools()
         self.deck_tools = DeckTools()
         self._arg_names: dict[str, set[str]] | None = None
         self.unsplash_tools: UnsplashTools | None
         try:
-            self.unsplash_tools = UnsplashTools()
+            self.unsplash_tools = None if self.background_only else UnsplashTools()
         except ParameterError as e:
             logger.info("Unsplash tools disabled: %s", e)
             self.unsplash_tools = None
@@ -97,15 +102,16 @@ class KeynoteMCPServer:
         ``additionalProperties: False`` is stamped on centrally rather than
         authored into each ``get_tools()``, so a new tool cannot forget it.
         """
-        tools: list[Tool] = []
-        tools.extend(self.presentation_tools.get_tools())
-        tools.extend(self.slide_tools.get_tools())
-        tools.extend(self.content_tools.get_tools())
-        tools.extend(self.object_tools.get_tools())
-        tools.extend(self.deck_tools.get_tools())
-        tools.extend(self.export_tools.get_tools())
-        if self.unsplash_tools:
-            tools.extend(self.unsplash_tools.get_tools())
+        tools = self.equation_tools.get_tools() + self.layout_tools.get_tools()
+        if not self.background_only:
+            tools.extend(self.presentation_tools.get_tools())
+            tools.extend(self.slide_tools.get_tools())
+            tools.extend(self.content_tools.get_tools())
+            tools.extend(self.object_tools.get_tools())
+            tools.extend(self.deck_tools.get_tools())
+            tools.extend(self.export_tools.get_tools())
+            if self.unsplash_tools:
+                tools.extend(self.unsplash_tools.get_tools())
         for tool in tools:
             tool.inputSchema.setdefault("additionalProperties", False)
         return tools
@@ -200,6 +206,31 @@ class KeynoteMCPServer:
         self, name: str, arguments: dict[str, Any]
     ) -> Sequence[TextContent | ImageContent | EmbeddedResource]:
         doc_name = arguments.get("doc_name", "")
+
+        if self.background_only and self._accepted_args(name) is None:
+            raise ParameterError(f"{name} is unavailable in background-only mode.")
+        if name == "list_native_presentations":
+            return await self.layout_tools.list_native_presentations(**arguments)
+        if name == "inspect_native_slide":
+            return await self.layout_tools.inspect_native_slide(**arguments)
+        if name == "edit_native_slide":
+            return await self.layout_tools.edit_native_slide(**arguments)
+        if name == "inspect_live_equations":
+            return await self.equation_tools.inspect_live_equations(**arguments)
+        if name == "get_live_equation":
+            return await self.equation_tools.get_live_equation(**arguments)
+        if name == "add_live_equation":
+            return await self.equation_tools.add_live_equation(**arguments)
+        if name == "edit_live_equation":
+            return await self.equation_tools.edit_live_equation(**arguments)
+        if name == "list_equations":
+            return await self.equation_tools.list_equations(**arguments)
+        if name == "get_equation":
+            return await self.equation_tools.get_equation(**arguments)
+        if name == "add_equation":
+            return await self.equation_tools.add_equation(**arguments)
+        if name == "edit_equation":
+            return await self.equation_tools.edit_equation(**arguments)
 
         # Presentation management tools
         if name == "create_presentation":

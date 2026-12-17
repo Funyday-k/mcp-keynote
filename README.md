@@ -4,6 +4,13 @@
 
 # Keynote MCP
 
+Use [background slide editing](docs/NATIVE_LAYOUT.md) for native fonts, paragraphs, text replacement, vector shapes, layering, alignment and spacing. Set `KEYNOTE_MCP_BACKGROUND_ONLY=1` to disable legacy operations that can take focus.
+
+This fork adds [live and offline native equation tools](docs/NATIVE_EQUATIONS.md).
+The live tools edit native floating and inline equations in an open, saved
+presentation through coordinated background writes. Changes go directly to
+disk and may reset undo history. Use the offline tools to create a separate output.
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Coverage 95%](https://img.shields.io/badge/coverage-95%25-brightgreen.svg)](#development)

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Native equation tools for saved files and coordinated edits of open presentations.
+- Background slide inspection and batch edits for text, styles, shapes, stacking order and layout. Live writes require saved files and may reset undo history.
+- An opt-in background-only tool set enabled by `KEYNOTE_MCP_BACKGROUND_ONLY=1`.
+
 - **`edit_table`** edits a native table in place: cell values (null leaves a
   cell alone, '' empties it, a leading '=' makes a formula), row and column
   count, header/footer counts, clear, sort, merge/unmerge, range styles (font,
