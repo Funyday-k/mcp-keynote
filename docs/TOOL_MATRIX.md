@@ -1,4 +1,24 @@
-# Tool matrix — every tool verified against Keynote 14.5, re-run on 15.3.1
+# Tool matrix
+
+## Native tools on Keynote Creator Studio 16.0
+
+The following checks used local, single-file test presentations. They are separate from the historical AppleScript suite. See [native equations](NATIVE_EQUATIONS.md) and [background layout](NATIVE_LAYOUT.md) for scope and limitations.
+
+| Tool | Verification |
+| --- | --- |
+| `list_equations` | Listed floating and inline sources in saved slides. |
+| `get_equation` | Read back the source, object ID and geometry of a newly added equation. |
+| `add_equation` | Opened an edited copy in Keynote and verified its new equation in the native editor. |
+| `edit_equation` | Confirmed a changed denominator by source and rendered export. Checked an inline change against unaffected records. |
+| `inspect_live_equations` | Found text boxes, attachments and floating equations on an inactive slide. |
+| `get_live_equation` | Recovered the exact source before and after a coordinated edit. |
+| `add_live_equation` | Added floating and inline objects in an open test presentation. Confirmed the original document ID and rendered result. |
+| `edit_live_equation` | Verified changed inline and floating expressions in the export while the selected slide stayed unchanged. |
+| `list_native_presentations` | Found the open test presentation by its saved path through stdio. |
+| `inspect_native_slide` | Compared native layers, styles, bounds and intersection warnings against a two-slide test file. |
+| `edit_native_slide` | Compared preview and applied batches. Measured equal 130 pt gaps and common centres in the export. Verified identical pixels after Keynote saved both slides and retained the original equation sources. |
+
+## Historical AppleScript checks on Keynote 14.5 and 15.3.1
 
 First verified 2026-07-25/26 on macOS 26.5.1, Keynote 14.5 (see
 `docs/ENVIRONMENT.md`); re-verified 2026-07-26 after the Phase 8 field-test
