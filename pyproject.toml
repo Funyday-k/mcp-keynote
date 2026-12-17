@@ -5,7 +5,7 @@ build-backend = "uv_build"
 [project]
 name = "keynote-mcp"
 version = "4.1.0"
-description = "An MCP server for controlling Apple Keynote presentations via AppleScript"
+description = "Edit native Keynote equations, text, shapes and slide layouts in the background with MCP"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -56,9 +56,10 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/andyyaro/mcp-keynote"
-Repository = "https://github.com/andyyaro/mcp-keynote"
-Upstream = "https://github.com/ByAxe/keynote-mcp"
+Homepage = "https://github.com/Funyday-k/mcp-keynote"
+Repository = "https://github.com/Funyday-k/mcp-keynote"
+Upstream = "https://github.com/andyyaro/mcp-keynote"
+Predecessor = "https://github.com/ByAxe/keynote-mcp"
 Original = "https://github.com/easychen/keynote-mcp"
 
 [project.scripts]
