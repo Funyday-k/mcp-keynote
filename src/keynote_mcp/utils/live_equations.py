@@ -14,49 +14,13 @@ from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from .applescript_runner import AppleScriptRunner
+from .applescript_runner import _SESSION, AppleScriptRunner
 from .equation_archive import process, single, slide_part, slides
 from .equation_renderer import validate_source
 from .inline_equations import Insertion, attachments
 from .iwa import check, integer, one, values
 
 _LOCK = threading.Lock()
-
-_SESSION = """
-on run argv
-    set wanted to item 1 of argv
-    set pageIndex to (item 2 of argv) as integer
-    if not (application id "com.apple.Keynote" is running) then error "Open Keynote first."
-    tell application id "com.apple.Keynote"
-        repeat with d in documents
-            set candidate to ""
-            try
-                set candidate to POSIX path of (file of d as alias)
-            end try
-            considering case
-                if candidate is wanted then
-                    if modified of d then error "Unsaved edits in Keynote. Save before using background equations."
-                    set pg to current slide of d
-                    set currentNumber to slide number of pg
-                    if pageIndex is 0 then return (id of d as text) & "|-1|" & currentNumber & "||"
-                    if pageIndex > (count of slides of d) then error "Invalid slide number."
-                    if currentNumber is not pageIndex then return (id of d as text) & "|-1|" & currentNumber & "||"
-                    set stateInfo to (id of d as text) & "|" & (count of images of pg) & "|"
-                    repeat with img in (get images of pg)
-                        set stateInfo to stateInfo & (width of img as text) & "," & (height of img as text) & ";"
-                    end repeat
-                    set plainContents to ""
-                    repeat with txt in (get text items of pg)
-                        set plainContents to plainContents & linefeed & (object text of txt as text) & linefeed
-                    end repeat
-                    return stateInfo & "|" & plainContents & "|"
-                end if
-            end considering
-        end repeat
-    end tell
-    error "No open Keynote document at that path."
-end run
-"""
 
 
 def _state(path: Path, number: int) -> tuple[str, int, str, str]:

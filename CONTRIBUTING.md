@@ -4,4 +4,4 @@ Branch from `master`. Install with `uv sync --locked` and run `make check`. CI c
 
 Keep MCP schemas, dispatch, examples and [tool documentation](docs/TOOL_MATRIX.md) consistent. For writes, test stale inputs, unchanged unrelated records and failures after commit. Include a regression test for fixes.
 
-`make test-integration` controls a real Keynote session and can take focus. Run it only in a dedicated session with disposable files. Report unit, live and rendered checks separately. Remove local paths, credentials and private slides from submissions.
+Run live checks only on disposable files with permission. Report unit, live and rendered checks separately. Remove local paths, credentials and private slides from submissions.

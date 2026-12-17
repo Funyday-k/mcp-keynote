@@ -39,8 +39,4 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Run unit tests with coverage
-        # Integration tests (-m keynote) are deliberately NOT run here:
-        # GitHub macOS runners ship without Keynote and cannot grant the
-        # Automation/Accessibility (TCC) consent AppleScript needs. Run them
-        # locally with `make test-integration` on a Mac with Keynote.
         run: uv run pytest tests/ --cov=keynote_mcp --cov-report=term --cov-fail-under=85

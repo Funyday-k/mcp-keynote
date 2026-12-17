@@ -1,6 +1,6 @@
 # Background tool reference
 
-Set `KEYNOTE_MCP_BACKGROUND_ONLY=1` before starting the server. A fresh `tools/list` returns exactly these 11 tools. The server also rejects direct calls to omitted tools.
+Every entry point exposes exactly these 11 tools. Calls to other names fail before any document access.
 
 | Tool | Result | Write target |
 | --- | --- | --- |

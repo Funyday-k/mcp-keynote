@@ -27,7 +27,7 @@ class ServerProcess:
 
     def __init__(self):
         env = os.environ.copy()
-        env.pop("UNSPLASH_KEY", None)
+        env["KEYNOTE_MCP_BACKGROUND_ONLY"] = "0"
         env["KEYNOTE_MCP_LOG_LEVEL"] = "DEBUG"
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "keynote_mcp"],
@@ -122,19 +122,16 @@ def test_garbage_tool_call_returns_error_and_server_survives(server):
     text = response["result"]["content"][0]["text"]
     assert "slide_number" in text or "error" in text.lower()
 
-    # Wrong-typed argument as well
+    assert response["result"]["isError"] and "background-only" in text
     server.send(
         {
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "delete_slide", "arguments": {"slide_number": -42}},
+            "params": {"name": "inspect_native_slide", "arguments": {"slide_number": -42}},
         }
     )
-    response = server.recv()
-    assert response["id"] == 3
-    assert "result" in response
-    assert "Invalid slide number" in response["result"]["content"][0]["text"]
+    assert server.recv()["result"]["isError"]
 
     # Unknown tool name
     server.send(
@@ -153,7 +150,8 @@ def test_garbage_tool_call_returns_error_and_server_survives(server):
     response = server.recv()
     assert response["id"] == 5
     tools = response["result"]["tools"]
-    assert len(tools) >= 30
+    assert len(tools) == 11
+    assert "select_slide" not in {tool["name"] for tool in tools}
     assert server.proc.poll() is None, "server process died"
 
 

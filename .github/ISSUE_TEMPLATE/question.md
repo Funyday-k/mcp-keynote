@@ -6,6 +6,6 @@ labels: ['question', 'needs-triage']
 assignees: ''
 ---
 
-What are you trying to do? Include the mode, tool name, relevant arguments and what you tried.
+What are you trying to do? Include whether the file was open, tool name, relevant arguments and what you tried.
 
 Include the server commit, client and Keynote version when relevant. Remove credentials, private paths and slide content.

@@ -1,6 +1,6 @@
 # Keynote-MCP Makefile (uv-based)
 
-.PHONY: help sync test test-cov test-integration lint format check build clean server
+.PHONY: help sync test test-cov lint format check build clean server
 
 help: ## Show help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -13,9 +13,6 @@ test: ## Run unit tests (no Keynote needed)
 
 test-cov: ## Unit tests with coverage report
 	uv run pytest tests/ --cov=keynote_mcp --cov-report=term-missing
-
-test-integration: ## Run integration tests against a REAL Keynote (local only - never in CI; needs Automation + Accessibility permission, steals window focus while running)
-	uv run pytest -m keynote
 
 lint: ## Ruff lint + mypy strict
 	uv run ruff check src/ tests/
