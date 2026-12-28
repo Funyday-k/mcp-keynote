@@ -6,37 +6,61 @@ on:
   pull_request:
     branches: [master]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
-      - name: Ruff lint
-        run: uv run ruff check src/ tests/
-
-      - name: Ruff format check
-        run: uv run ruff format --check src/ tests/
-
-      - name: Mypy (strict) on src/
-        run: uv run mypy
+      - name: Check formatting, lint and types
+        run: |
+          uv run --locked ruff check src/ tests/
+          uv run --locked ruff format --check src/ tests/
+          uv run --locked mypy
 
   unit-tests:
-    runs-on: macos-latest
+    name: unit-tests (${{ matrix.python-version }})
+    runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
-
+        include:
+          - python-version: "3.11"
+            runner: ubuntu-latest
+          - python-version: "3.12"
+            runner: ubuntu-latest
+          - python-version: "3.13"
+            runner: macos-26-intel
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Build native helpers for Apple silicon and Intel
+        if: runner.os == 'macOS'
+        working-directory: src/keynote_mcp/utils
+        run: |
+          for name in live_equations equation_renderer table_worker; do
+            clang -arch arm64 -arch x86_64 -fobjc-arc -framework Cocoa -framework ScriptingBridge \
+              "$name.m" -o "$RUNNER_TEMP/$name"
+            lipo -verify_arch arm64 "$RUNNER_TEMP/$name"
+            lipo -verify_arch x86_64 "$RUNNER_TEMP/$name"
+          done
 
       - name: Run unit tests with coverage
-        run: uv run pytest tests/ --cov=keynote_mcp --cov-report=term --cov-fail-under=85
+        run: uv run --locked pytest tests/ --cov=keynote_mcp --cov-report=term --cov-fail-under=85
