@@ -109,106 +109,15 @@ def merge(op: Op, t: Op) -> None:
     ranges.sort()
 
 
-def formula(op: Op, t: Op) -> None:
-    i, j = op["row"], op["column"]
-    check_target(t, i, j)
-    pos = [i, j]
-    protected = t.setdefault("protected_cells", [])
-    formulas = t.setdefault("formula_cells", [])
-    expected = op["expected_formula"]
-    if pos in formulas:
-        check(
-            isinstance(expected, str) and expected.startswith("=") and len(expected) > 1,
-            "Supply the current formula",
-        )
-    else:
-        check(
-            expected is None and pos not in protected and t["cells"][i - 1][j - 1] is None,
-            "Expected an empty cell",
-        )
-    if pos in t.get("existing_errors", []):
-        t["existing_errors"].remove(pos)
-    text = op["formula"]
-    if text is None:
-        check(pos in formulas, "No formula to clear")
-        formulas.remove(pos)
-        protected.remove(pos)
-        return
-    check(
-        isinstance(text, str) and 2 <= len(text) <= 2048 and text.startswith("="),
-        "Expected a formula starting with =",
-    )
-    text = text.translate(str.maketrans("\u00d7\u00f7\u2212", "*/-"))
-    check(
-        re.fullmatch(r"=[A-Za-z0-9$.,:;()+*/^%<>= -]+", text) is not None
-        and bool(text[1:].strip()),
-        "Use local arithmetic or numeric functions",
-    )
-    allowed = {
-        "SUM",
-        "AVERAGE",
-        "MIN",
-        "MAX",
-        "COUNT",
-        "COUNTA",
-        "PRODUCT",
-        "ABS",
-        "ROUND",
-        "ROUNDUP",
-        "ROUNDDOWN",
-        "SQRT",
-        "POWER",
-        "IF",
-        "AND",
-        "OR",
-        "NOT",
-        "MOD",
-        "MEDIAN",
-        "STDEV",
-        "STDEVP",
-        "SUMIF",
-        "COUNTIF",
-        "IFERROR",
-        "LOG",
-        "LN",
-        "EXP",
-        "SIN",
-        "COS",
-        "TAN",
-        "PI",
-        "INT",
-    }
-    check("::" not in text and text.count("(") == text.count(")"), "Invalid local expression")
-    for region in re.finditer(r"([A-Za-z]+[0-9]+)\s*:\s*([A-Za-z]+[0-9]+)", text.replace("$", "")):
-        x, y, z, w = bounds(region[1] + ":" + region[2], t["rows"], t["columns"])
-        check(not (x <= i <= z and y <= j <= w), "Circular range reference")
-    for token in re.finditer(r"[A-Za-z$][A-Za-z0-9$]*", text):
-        name = token[0].upper()
-        if text[token.end() :].lstrip().startswith("("):
-            check(name in allowed, "Unsupported formula function")
-        else:
-            check(
-                re.fullmatch(r"\$?[A-Z]{1,3}\$?[1-9][0-9]*", name) is not None,
-                "Use A1 references within this table",
-            )
-            a, b, _, _ = bounds(name.replace("$", ""), t["rows"], t["columns"])
-            check((a, b) != (i, j), "Circular cell reference")
-    op["formula"] = text
-    if pos not in formulas:
-        formulas.append(pos)
-        protected.append(pos)
-        formulas.sort()
-
-
 def validate_formula_positions(t: Op, actual: Op) -> None:
     check(
         actual["merged_ranges"] == t.get("merged_ranges", []),
         "Saved merged ranges differ from the plan",
     )
-    check(
-        actual["formula_cells"] == t.get("formula_cells", []),
-        "Saved formula positions differ from the plan",
-    )
+    required = {tuple(x) for x in t.get("formula_cells", [])}
+    allowed = required.union(tuple(x) for x in t.get("fill_candidates", []))
+    saved = {tuple(x) for x in actual["formula_cells"]}
+    check(required <= saved <= allowed, "Saved formula positions differ from the plan")
     check(
         not any(
             r["error"] and [r["row"], r["column"]] not in t.get("existing_errors", [])

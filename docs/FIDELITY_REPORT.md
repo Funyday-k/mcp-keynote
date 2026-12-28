@@ -41,4 +41,10 @@ A hidden instance kept a two-slide fixture open. A second process merged A1:C1 a
 
 Direct archive edits added an outline, a dashed divider and dotted inner lines. After unmerging, the worker filled a released cell and cleared one formula. Replacing part of a divider preserved both ends. Native exports of both pages matched after reopening the merged and split states. The monitor detected no Keynote activation or change to the original process.
 
+### Row and column reference adjustment
+
+A two-slide Keynote 16.0 fixture contained three linked tables, horizontal and vertical merges, ranges and absolute references. Inserting a row and column produced 13 verified changes to formula addresses or sources across the two steps. A newly populated input increased the other slide's total from 120 to 132. Removing the inserted column and row restored both original page renders. A deletion that would have produced a broken reference left the file digest unchanged. A valid deletion narrowed the sum and changed the linked total to 90.
+
+Native exports matched after reopening both expanded and contracted files. The test process retained its document ID and selected slide. The activation monitor recorded no Keynote activation or exit of the original process. Separate checks exercised Chinese table names, spaces, multiple insertions, headers and native formula fill.
+
 One early read during reordering reported the previous position. The writer now polls document identity, slide count and position after committing once. These checks cover the tested files and version. They do not guarantee compatibility with other versions or shared presentations.

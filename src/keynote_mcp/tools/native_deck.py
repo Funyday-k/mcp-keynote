@@ -19,6 +19,7 @@ from ..utils.iwa import check, integer, one, values
 from ..utils.live_equations import _commit, _compile, _sha, _state, document_lock
 from ..utils.table_borders import EDGES, STYLES, borders, edit_borders
 from ..utils.table_plan import STRUCTURAL, TablePlan, needs_worker
+from ..utils.table_references import verify_adjustments
 from ..utils.table_stage import confirm, preview, read_formulas, serialize
 from .layout import _stage
 from .slide_preview import export_page, render_pages
@@ -300,10 +301,18 @@ def run(
             if plan is None:
                 _stage(z, candidate, changes, deck.removed)
             else:
-                serialize(path, candidate, digest, plan.job)
+                sources = serialize(path, candidate, digest, plan.job)
+                if any(step.get("references") for step in plan.steps):
+                    reply["reference_changes"] = verify_adjustments(plan.steps, sources)
+                    for change in reply["reference_changes"]:
+                        if change["token"] in plan.order:
+                            plan.changed.add(change["token"])
+                        del change["token"]
                 with ZipFile(candidate) as staged:
                     saved = Deck(staged)
                     mapping = confirm(plan, saved)
+                    if plan.filled:
+                        reply["auto_filled"] = plan.filled
                     affected = {mapping[token] for token in plan.changed}
                     reply.update(
                         deck=saved.summary(),
@@ -432,7 +441,7 @@ class NativeDeckTools:
             ),
             Tool(
                 name="edit_native_deck",
-                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. For native table structure use add_table, insert_rows, delete_rows, insert_columns, delete_columns, set_table_cells or style_table. Use merge_cells or unmerge_cells with an exact A1 range. set_table_formula requires row, column, formula and expected_formula (null for an empty cell, otherwise exact source from include_formulas). Use A1 ranges, one-based index and an inspected table id or new alias. Structural writes require a hidden Keynote staging instance. Keep them separate from direct archive operations including set_table_borders (range, edge, style, optional width in points and #RRGGBB color). Set dry_run=false only for intended writes.",
+                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. For native table structure use add_table, insert_rows, delete_rows, insert_columns, delete_columns, set_table_cells or style_table. Use merge_cells or unmerge_cells with an exact A1 range. set_table_formula requires row, column, formula and expected_formula (null for an empty cell, otherwise exact source from include_formulas). Use A1 ranges, one-based index and an inspected table id or new alias. Use a unique table name for cross-table references, including on another slide, e.g. =SUM(Inputs::B2:B5). Use set_table_cells for inputs that feed formulas. Row and column edits adjust merged ranges and native formulas. Apply verifies references in a hidden Keynote process. Keep them separate from direct archive operations including set_table_borders (range, edge, style, optional width in points and #RRGGBB color). Set dry_run=false only for intended writes.",
                 inputSchema=dict(
                     type="object",
                     required=["file_path", "expected_sha256", "operations"],

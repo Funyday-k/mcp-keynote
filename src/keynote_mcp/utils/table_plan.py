@@ -11,7 +11,8 @@ from .deck_tables import Table
 from .equation_archive import single
 from .iwa import check, fields, integer, one, values
 from .layout_styles import num, rgb
-from .table_cells import bounds, check_target, formula, merge
+from .table_cells import address, bounds, check_target, merge
+from .table_references import formula, relocate, reshape
 
 STYLE = {"fill", "text_color", "font_name", "font_size", "alignment", "vertical_alignment", "wrap"}
 AXES = {"insert_rows", "delete_rows", "insert_columns", "delete_columns"}
@@ -123,10 +124,12 @@ def _axis(op: Op, t: Op) -> None:
         sizes[index:index] = [value] * count
     else:
         check(
-            index + count <= n and n - count > t.get("header_" + key, 0),
+            index + count <= n
+            and n - count > t.get("header_" + key, 0) + (t.get("footer_rows", 0) if rows else 0),
             "Keep at least one body row and column",
         )
         del sizes[index : index + count]
+    reshape(op, t)
     if rows:
         t["cells"][index : index + (0 if insert else count)] = [
             [None] * t["columns"] for _ in range(count if insert else 0)
@@ -190,6 +193,8 @@ def _cells(op: Op, t: Op) -> None:
         seen.add((i, j))
         check_target(t, i + 1, j + 1)
         check([i + 1, j + 1] not in t.get("protected_cells", []), "Unsupported or formula cell")
+        if [i + 1, j + 1] in t.get("fill_candidates", []):
+            t["fill_candidates"].remove([i + 1, j + 1])
         current = t["cells"][i][j]
         check(
             current == item["expected"]
@@ -221,6 +226,7 @@ class TablePlan:
         self.aliases: dict[str, tuple[int, Op]] = {}
         self.sources: dict[int, int] = {}
         self.changed: set[int] = set()
+        self.filled: list[Op] = []
         self.budget = 0
         for index, op in enumerate(ops, 1):
             try:
@@ -249,6 +255,37 @@ class TablePlan:
                     [r["row"], r["column"]] for r in item["formula_results"] if r["error"]
                 ]
         return self.tables[sid]
+
+    def reference_pairs(self, op: Op, edited: Op) -> list[Op]:
+        # Pair every surviving formula with its new host cell, including dependents on other slides.
+        pairs = []
+        op.setdefault("count", 1)
+        positive(op["count"], 100)
+        positive(op["index"])
+        for page, sid in enumerate(self.order, 1):
+            items = self.load(sid)
+            for item in items:
+                if not item.get("formula_cells"):
+                    continue
+                name = _label(item["name"])
+                check(
+                    sum(x["name"].casefold() == name.casefold() for x in items) == 1,
+                    "Ambiguous formula owner",
+                )
+                for i, j in item["formula_cells"]:
+                    new = relocate(op, i, j) if item is edited else (i, j)
+                    if new is not None:
+                        pairs.append(
+                            {
+                                "page": page,
+                                "token": sid,
+                                "name": name,
+                                "local": item is edited,
+                                "from": address(i, j),
+                                "to": address(*new),
+                            }
+                        )
+        return pairs
 
     def add(self, op: Op) -> None:
         kind = op["op"]
@@ -339,16 +376,18 @@ class TablePlan:
                 merge(op, t)
                 self.budget += len(op.get("check_empty", []))
             elif kind == "set_table_formula":
-                formula(op, t)
+                tables = (
+                    [x for key in self.order for x in self.load(key)]
+                    if "::" in str(op["formula"])
+                    else [t]
+                )
+                formula(op, t, tables)
                 self.budget += 1
             elif kind in AXES:
-                check(not t.get("merged_ranges"), "Unmerge cells before changing rows or columns")
-                check(
-                    not t.get("protected_cells"),
-                    "Cannot verify structural changes to complex cells",
-                )
+                op["references"] = self.reference_pairs(op, t)
                 _axis(op, t)
-                self.budget += op["count"]
+
+                self.budget += op["count"] + len(op["references"]) + len(op["split_ranges"])
             elif kind == "style_table":
                 _style(op, t)
             else:
