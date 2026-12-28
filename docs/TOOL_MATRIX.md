@@ -6,7 +6,7 @@ Every entry point exposes exactly these 14 tools. Calls to other names fail befo
 | --- | --- | --- |
 | `list_native_presentations` | Saved open presentations and paths | Read only |
 | `inspect_native_deck` | Slide order, IDs, images and tables | Read only |
-| `edit_native_deck` | [Slide, image and table operations](NATIVE_DECK.md) | Original or explicit new path when `dry_run` is false |
+| `edit_native_deck` | [Slides, images, table creation, structure, values and styles](NATIVE_DECK.md) | Original or explicit new path when `dry_run` is false |
 | `export_native_slide` | Quick Look rendering of one saved slide | New PDF |
 | `inspect_native_slide` | Object IDs, styles, layers, geometry and SHA-256 | Read only |
 | `edit_native_slide` | Preview or apply one batch | Open file only when `dry_run` is false |

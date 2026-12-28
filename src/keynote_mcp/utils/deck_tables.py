@@ -188,11 +188,18 @@ class Table:
     def describe(self) -> Op:
         grid = []
         blocked = []
+        protected = []
         for i in range(1, self.rows + 1):
             row = []
             for j in range(1, self.cols + 1):
                 try:
-                    row.append(self.value(self.cell(i, j)[3]))
+                    raw = self.cell(i, j)[3]
+                    try:
+                        row.append(self.value(raw))
+                    except (ValueError, KeyError):
+                        if raw[1] or int.from_bytes(raw[8:12], "little") & 0xE1F:
+                            protected.append([i, j])
+                        raise
                 except (ValueError, KeyError):
                     row.append(None)
                     blocked.append([i, j])
@@ -202,7 +209,13 @@ class Table:
             heights = self.dimensions("row")
         except (KeyError, ValueError):
             widths, heights = [], []
+        # Keynote may leave the theme's initial frame in the drawable after resizing.
+        geometry = asdict(frame(self.drawable, b""))
+        if len(widths) == self.cols and len(heights) == self.rows:
+            geometry.update(width=sum(widths), height=sum(heights))
         return dict(
+            header_rows=integer(self.model.body, 9) if one(self.model.body, 9, b"") else 0,
+            header_columns=integer(self.model.body, 10) if one(self.model.body, 10, b"") else 0,
             column_widths=widths,
             row_heights=heights,
             id=self.obj.uid,
@@ -211,8 +224,9 @@ class Table:
             columns=self.cols,
             cells=grid,
             read_only_cells=blocked,
+            protected_cells=protected,
             locked=bool(integer(self.drawable, 5)),
-            **asdict(frame(self.drawable, b"")),
+            **geometry,
         )
 
     def edit(self, op: Op) -> Op:

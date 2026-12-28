@@ -29,4 +29,10 @@ The harness launched separate hidden processes with state restoration disabled. 
 - Replacing an image and editing a copied inline equation each changed only the target page in successive native exports.
 - Keynote returned the updated text and number from two cells in a test table. Native exports showed the row and column size changes.
 
+### Native table round trip
+
+A hidden Keynote 16.0 instance kept the test file open while separate workers prepared each write. A 3 × 3 table was created and styled. A duplicate had independent storage and rendered identically. Row and column changes, two new cell values and range styling produced a 4 × 3 table on the copy. All three rendered pages matched after reopening. Deleting the copy restored the earlier two-page rendering.
+
+Inserting a copy before the selected page moved its position from 2 to 3 and back after deletion. Another test populated a blank cell, inserted a column before it and appended a row. The value moved from B2 to C2. The original process remained running and Keynote never became the active app during these checks.
+
 One early read during reordering reported the previous position. The writer now polls document identity, slide count and position after committing once. These checks cover the tested files and version. They do not guarantee compatibility with other versions or shared presentations.

@@ -23,18 +23,47 @@ Live reload was tested in a separate, hidden Keynote 16.0 process. Use saved, lo
 | Operation | Inputs and limits |
 | --- | --- |
 | `add_slide` | Blank page using the master of `slide_id` or the last page. Optional `position` defaults to the end. |
-| `duplicate_slide` | Simple slide by `slide_id`. Defaults to the next position. Images and equations share unchanged assets. Editing separates them. |
+| `duplicate_slide` | Supply `slide_id` and optional `position`. Defaults to the next position. A slide with native tables uses the hidden worker. |
 | `move_slide`, `reorder_slides` | Move one ID to its final `position`, or provide every ID exactly once in `slide_ids`. |
 | `delete_slide`, `set_slide_skipped` | Supply `slide_id`. Skipping takes a Boolean `skipped`. Preserve a visible slide. Selected pages cannot be deleted. |
 | `add_image`, `replace_image` | Absolute `image_path` to an upright PNG or JPEG. Add with `x` and `y`. Replace by `id` to keep the frame. |
 | `edit_image`, `delete_image` | Target a top-level image by `id`. Edit `x`, `y`, `width` or `height` in points. A single dimension preserves the frame ratio. |
 | `edit_table` | Move by `x` or `y`. Set `row_heights` or `column_widths` using arrays of `index` and `points`. Each cell needs `row`, `column`, `expected` and a same-type `value` (text, number or Boolean). |
 
-Only flat slide lists are supported. External objects such as tables prevent slide duplication or deletion. Complex builds, groups, masks and locked objects can restrict edits. Version 5 table tiles support existing plain cells. Blank storage slots, merged regions, rich text and formulas are read-only. Table creation and structural row changes are unavailable.
+Only flat slide lists are supported. Complex builds, groups, masks and locked objects can restrict edits. Use the first example with a table-free source slide for duplication.
+
+## Native tables
+
+Copying or deleting a slide with a table and the operations below use a separate hidden Keynote process. Preview starts no worker. On apply, the worker edits a temporary copy, reads back requested styles and exits. The server validates the archive before updating the open file once. There is no foreground fallback. Keep these operations separate from image edits, `edit_table`, slide moves and blank slide creation.
+
+```json
+{
+  "file_path": "/path/to/talk.key",
+  "expected_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "operations": [
+    {"op":"add_table","slide_id":90,"x":120,"y":160,"rows":3,"columns":2,"header_rows":1,"alias":"data","values":[["Sample","Count"],["A",42]]},
+    {"op":"style_table","slide_id":90,"id":"data","range":"A1:B1","fill":"#17496F","text_color":"#FFFFFF","font_size":20,"alignment":"center"},
+    {"op":"insert_rows","slide_id":90,"id":"data","index":3,"points":48},
+    {"op":"set_table_cells","slide_id":90,"id":"data","cells":[{"row":3,"column":1,"expected":null,"value":"B"}]}
+  ]
+}
+```
+
+Use a numeric table `id` from inspection or the `alias` of a table just created on the same slide. Preview shows null IDs for new objects. Apply returns persisted IDs.
+
+| Operation | Inputs and limits |
+| --- | --- |
+| `add_table` | Set `rows` (2–500), `columns` (2–100), `x` and `y`. Optional `name`, `alias`, `values` grid, `header_rows`, `header_columns`, `row_height` (44 pt) and `column_width` (160 pt). Omitted cells and nulls start blank. |
+| `insert_rows`, `insert_columns` | Insert before `index`, or use length + 1 to append. Optional `count` (1–100) and size in `points`. |
+| `delete_rows`, `delete_columns` | Remove `count` entries (default 1) from `index`. Keep a body row and column. |
+| `set_table_cells` | Supply `cells` with `row`, `column`, `expected` and a literal `value`. Use `expected` null only for empty cells. Keynote checks for formulas and confirms blanks. |
+| `style_table` | Use an A1 `range` such as `B2` or `A1:D3`. Set `fill` or `text_color` in #RRGGBB, `font_name`, `font_size`, `alignment` (left, center, right, justify), `vertical_alignment` (top, center, bottom) or Boolean `wrap`. |
+
+Use simple top-level tables with up to 10,000 cells. `read_only_cells` applies to direct `edit_table` writes. `protected_cells` identifies unsupported values such as formulas and rich text. Avoid merged regions. Structural edits reject tables with protected values. Automatic playback on open, changed selection or unverifiable saved data stops staging.
 
 ## Saved files
 
-For an explicitly requested separate file, inspect with `saved_only: true` and pass a fresh `output_path` to the edit. This path reads the saved archive without contacting Keynote. The returned `changed` flag describes the original. `output_sha256` identifies the result. Omitting `output_path` keeps the normal in-place workflow.
+For an explicitly requested separate file, inspect with `saved_only: true` and pass a fresh `output_path` to the edit. Inspection reads the saved archive. Applying a table batch still needs the hidden worker. The returned `changed` flag describes the original. `output_sha256` identifies the result. Omitting `output_path` keeps the normal in-place workflow.
 
 ## Single-slide PDF
 
