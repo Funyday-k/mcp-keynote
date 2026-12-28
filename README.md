@@ -1,6 +1,6 @@
 # Keynote MCP
 
-Edit native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server uses Apple Events for document checks and coordinated writes to the Keynote archive. It sends no keystrokes or mouse clicks.
+Edit slides, images, tables, native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server uses Apple Events for document checks and coordinated writes to the Keynote archive. It sends no keystrokes or mouse clicks.
 
 ## Set up background mode
 
@@ -20,7 +20,7 @@ In your MCP client, replace `/absolute/path/mcp-keynote` with the path printed b
 command = "/absolute/path/mcp-keynote/.venv/bin/keynote-mcp"
 ```
 
-Keynote MCP runs **only in the background**. No mode flag is needed. Reconnect and verify the [11 tools](docs/TOOL_MATRIX.md). Unlisted calls are rejected even if a client has cached an older schema.
+Keynote MCP runs **only in the background**. No mode flag is needed. Reconnect and verify the [14 tools](docs/TOOL_MATRIX.md). Unlisted calls are rejected even if a client has cached an older schema.
 
 ## Edit an open presentation
 
@@ -30,11 +30,12 @@ Keynote MCP runs **only in the background**. No mode flag is needed. Reconnect a
 
 | Goal | Start here |
 | --- | --- |
+| Manage slides, images, tables or export a single-page PDF | [Preview a deck edit](docs/NATIVE_DECK.md) |
 | Insert or change inline and floating math | [Inspect equations and use the returned target](docs/NATIVE_EQUATIONS.md) |
 | Format text, draw shapes or arrange layers | [Inspect the slide and preview a batch](docs/NATIVE_LAYOUT.md) |
 | Work on a separate file | [Use offline equation tools with a fresh output path](docs/NATIVE_EQUATIONS.md#offline-files) |
 
-Live writes may reset selection or undo history. Keep a recoverable version of important work. If a write times out, reread the file before retrying. A verified save still needs a visual check for reflow or clipping.
+[Live reload checks](docs/FIDELITY_REPORT.md) used Keynote 16.0 and local single-file presentations. Live writes may reset selection or undo history. Keep a recoverable version of important work. If a write times out, reread the file before retrying. A verified save still needs a visual check for reflow or clipping.
 
 [Setup and troubleshooting](docs/ENVIRONMENT.md) · [Limits](docs/CEILING.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 

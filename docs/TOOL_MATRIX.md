@@ -1,10 +1,13 @@
 # Background tool reference
 
-Every entry point exposes exactly these 11 tools. Calls to other names fail before any document access.
+Every entry point exposes exactly these 14 tools. Calls to other names fail before any document access.
 
 | Tool | Result | Write target |
 | --- | --- | --- |
 | `list_native_presentations` | Saved open presentations and paths | Read only |
+| `inspect_native_deck` | Slide order, IDs, images and tables | Read only |
+| `edit_native_deck` | [Slide, image and table operations](NATIVE_DECK.md) | Original or explicit new path when `dry_run` is false |
+| `export_native_slide` | Quick Look rendering of one saved slide | New PDF |
 | `inspect_native_slide` | Object IDs, styles, layers, geometry and SHA-256 | Read only |
 | `edit_native_slide` | Preview or apply one batch | Open file only when `dry_run` is false |
 | `inspect_live_equations` | Text anchors and equation targets on one slide | Read only |

@@ -12,6 +12,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from .tools import EquationTools, LayoutTools
+from .tools.native_deck import NativeDeckTools
 from .utils.error_handler import AppleScriptError, ParameterError
 
 Handler = Callable[..., Awaitable[list[TextContent]]]
@@ -26,7 +27,11 @@ class KeynoteMCPServer:
         self.server: Server = Server("keynote-mcp")
         equations = EquationTools()
         layout = LayoutTools()
+        deck = NativeDeckTools()
         self._handlers: dict[str, Handler] = {
+            "export_native_slide": deck.export_native_slide,
+            "inspect_native_deck": deck.inspect_native_deck,
+            "edit_native_deck": deck.edit_native_deck,
             "list_native_presentations": layout.list_native_presentations,
             "inspect_native_slide": layout.inspect_native_slide,
             "edit_native_slide": layout.edit_native_slide,
@@ -39,7 +44,7 @@ class KeynoteMCPServer:
             "add_equation": equations.add_equation,
             "edit_equation": equations.edit_equation,
         }
-        tools = equations.get_tools() + layout.get_tools()
+        tools = equations.get_tools() + layout.get_tools() + deck.get_tools()
         self._schemas = {tool.name: tool for tool in tools}
         if len(tools) != len(self._handlers) or self._schemas.keys() != self._handlers.keys():
             raise RuntimeError("Background tool schemas and handlers disagree.")

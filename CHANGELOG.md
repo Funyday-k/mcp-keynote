@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+- Added deck inspection, batch slide operations, raster editing, native table updates and single-slide PDF export.
+- Preserve the metadata map reference and reuse identical media. Validate resource ownership and render staged deck edits before committing.
+- Check the native slide count and selected position after a write. Allow time for reload without replaying the edit.
 - Added [background editing](README.md) for native equations, text, shapes, layers and slide layout. Live edits update saved presentations in place.
 - Added offline equation reads and copy-based writes. Existing inline formulas can be edited in place or in a new file.
-- Removed foreground commands, UI automation and the mode switch. All entry points expose the same [11 tools](docs/TOOL_MATRIX.md).
+- Removed foreground commands, UI automation and the mode switch. All entry points expose the same [14 tools](docs/TOOL_MATRIX.md).
 - Removed unused network and image dependencies.
 
 ## Earlier releases

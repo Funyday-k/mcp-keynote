@@ -4,7 +4,7 @@ Follow [installation](../README.md#set-up-background-mode). Python 3.11+ can rea
 
 | Symptom | Check |
 | --- | --- |
-| Old commands still appear | Check the executable path and installed revision. Refresh the proxy’s tool list and reconnect. Expect [11 names](TOOL_MATRIX.md). |
+| Old commands still appear | Check the executable path and installed revision. Refresh the proxy’s tool list and reconnect. Expect [14 names](TOOL_MATRIX.md). |
 | File missing or modified | Save the document and use the absolute path from `list_native_presentations`. Check Automation access to Keynote. |
 | Helper fails to build | Verify `xcrun --find clang` and the installed Keynote app. |
 | Stale hash, target or source | Inspect again and rebuild the operation against the current revision. |

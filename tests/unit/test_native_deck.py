@@ -1,0 +1,420 @@
+"""Background transactions on synthetic Keynote slides, image data and TST tiles."""
+
+import json
+import struct
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import Mock
+from zipfile import ZipFile
+
+import pytest
+
+from keynote_mcp.server import KeynoteMCPServer
+from keynote_mcp.tools import native_deck as api
+from keynote_mcp.utils import deck_images
+from keynote_mcp.utils.deck_archive import CALC, Deck, refs
+from keynote_mcp.utils.deck_tables import decimal_value, number128
+from keynote_mcp.utils.equation_archive import (
+    DOC,
+    META,
+    STYLES,
+    new_record,
+    pair,
+    slide_name,
+    uid_entry,
+)
+from keynote_mcp.utils.iwa import encode, field, integer, one, values, vint
+from keynote_mcp.utils.layout_styles import link
+from keynote_mcp.utils.live_equations import _sha
+
+
+def table_parts():
+    # Two shared strings, then a numeric, a Boolean and a formula.
+    def cell(typ, flag, value):
+        return bytes([5, typ]) + bytes(6) + struct.pack("<I", flag) + value
+
+    data = [cell(3, 8, struct.pack("<I", 1))] * 2 + [
+        cell(2, 1, number128(12)),
+        cell(5, 2, struct.pack("<d", 1)),
+        cell(3, 520, struct.pack("<I", 1)),
+    ]
+    row = (
+        field(1, 0)
+        + field(2, 5)
+        + field(5, 5)
+        + field(6, b"".join(data))
+        + field(7, struct.pack("<5H", 0, 16, 32, 60, 80))
+    )
+    strings = link(1) + field(2, 2) + field(3, link(1) + field(2, 2) + field(3, b"Same"))
+
+    def header(n, size):
+        return link(1) + b"".join(field(2, link(i) + field(2, float(size))) for i in range(n))
+
+    return [
+        (101, "Tile", 6002, field(5, row)),
+        (102, "DataList", 6005, strings),
+        (103, "HeaderStorageBucket", 6006, header(1, 45)),
+        (104, "HeaderStorageBucket", 6006, header(5, 80)),
+    ]
+
+
+@pytest.fixture
+def example(tmp_path, monkeypatch):
+    path = tmp_path / "sample.key"
+    ids = [80, 90, 95]
+    tree = b"".join(field(2, link(i)) for i in (3, 4, 5))
+    doc = [
+        new_record(1, 1, b""),
+        new_record(2, 2, field(3, tree) + field(4, pair(1000, 600)), field(5, bytes([3, 4, 5]))),
+    ]
+    meta = link(120) + field(10, link(120))
+    info = link(1) + field(2, b"Document")
+    with ZipFile(path, "w") as z:
+        for i, sid in enumerate(ids, 3):
+            doc.append(
+                new_record(
+                    i, 4, field(2, link(sid)) + field(4, 0) + field(6, 0), field(5, vint(sid))
+                )
+            )
+            info += field(6, link(sid)) + uid_entry(i)
+            slide = field(1, link(41)) + field(4, b"") + field(17, link(45)) + field(19, 1)
+            if sid == 95:
+                slide += field(7, link(100)) + field(42, link(100))
+            z.writestr(slide_name(sid), encode([new_record(sid, 5, slide)]))
+            meta += field(3, link(sid) + field(2, b"Slide") + uid_entry(sid) + field(6, link(45)))
+        meta += field(3, info)
+        for i, name, kind, body in table_parts():
+            key = f"Tables/{name}-{i}"
+            meta += field(3, link(i) + field(2, key.encode()))
+            z.writestr("Index/" + key + ".iwa", encode([new_record(i, kind, body)]))
+        store = (
+            field(1, field(2, link(103)))
+            + field(2, link(104))
+            + field(3, field(1, link(0) + field(2, link(101))) + field(2, 256))
+            + field(4, link(102))
+        )
+        model = field(4, store) + field(6, 1) + field(7, 5) + field(8, b"Example")
+        geo = field(1, pair(10, 11)) + field(2, pair(400, 45)) + field(3, 3) + field(4, 0.0)
+        table = field(1, field(1, geo) + field(2, link(95)) + field(5, 0)) + field(2, link(105))
+        z.writestr(CALC, encode([new_record(100, 6000, table), new_record(105, 6001, model)]))
+        z.writestr(DOC, encode(doc))
+        z.writestr(
+            STYLES,
+            encode(
+                [
+                    new_record(40, 401, b""),
+                    new_record(41, 3016, field(1, field(2, b"image-0-imageStyle"))),
+                ]
+            ),
+        )
+        z.writestr(META, encode([new_record(0, 11006, meta)]))
+        z.writestr("Data/untouched", b"keep")
+    state = Mock(return_value=("open", -1, "1", "3"))
+
+    def commit(_helper, p, candidate, old, new):
+        assert old == _sha(p) and new == _sha(candidate)
+        with ZipFile(candidate) as z:
+            deck = Deck(z)
+            state.return_value = ("open", -1, str(deck.order.index(80) + 1), str(len(deck.order)))
+            assert z.read("Data/untouched") == b"keep"
+        candidate.replace(p)
+
+    monkeypatch.setattr(api, "render_pages", Mock(return_value=[]))
+    monkeypatch.setattr(api, "_state", state)
+    monkeypatch.setattr(api, "_compile", lambda _: Path("helper"))
+    monkeypatch.setattr(api, "_commit", Mock(side_effect=commit))
+    monkeypatch.setattr(api.time, "sleep", lambda _: None)
+    return path
+
+
+def apply(path, *ops):
+    result = api.execute(str(path), ops=list(ops), expected=_sha(path), dry=False)
+    assert result["changed"] and result["verified"] and _sha(path) == result["sha256"]
+    return result
+
+
+async def test_stdio_handlers_and_preview(example):
+    server = KeynoteMCPServer()
+    path = str(example)
+    reply = await server._dispatch("inspect_native_deck", dict(file_path=path, slide_number=3))
+    info = json.loads(reply[0].text)
+    assert info["selected_slide_id"] == 80 and info["deck"]["slide_count"] == 3
+    assert info["page"]["tables"][0]["cells"] == [["Same", "Same", 12, True, None]]
+    args = dict(
+        file_path=path,
+        operations=[dict(op="add_slide", position=1)],
+        expected_sha256=info["sha256"],
+    )
+    reply = await server._dispatch("edit_native_deck", args)
+    plan = json.loads(reply[0].text)
+    assert not plan["changed"] and plan["deck"]["slide_count"] == 4
+    assert _sha(example) == info["sha256"]
+    api._commit.assert_not_called()
+
+
+def test_slide_tree_and_selection(example):
+    result = apply(
+        example,
+        dict(op="reorder_slides", slide_ids=[95, 90, 80]),
+        dict(op="move_slide", slide_id=80, position=2),
+        dict(op="duplicate_slide", slide_id=80),
+        dict(op="delete_slide", slide_id=90),
+        dict(op="add_slide", slide_id=80, position=1),
+        dict(op="set_slide_skipped", slide_id=95, skipped=True),
+    )
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        assert deck.order == [
+            result["results"][4]["slide_id"],
+            95,
+            80,
+            result["results"][2]["slide_id"],
+        ]
+        assert 90 not in deck.comps and slide_name(90) not in z.namelist()
+        assert refs(deck.show) == [deck.nodes[i].uid for i in deck.order]
+        assert deck.summary()["slides"][1]["skipped"]
+    api._commit.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        dict(op="delete_slide", slide_id=80),
+        dict(op="move_slide", slide_id=80, position=9),
+        dict(op="delete_slide", slide_id=95),
+        dict(op="duplicate_slide", slide_id=95),
+        dict(op="reorder_slides", slide_ids=[80, 90, 90]),
+        dict(op="edit_image", slide_id=90, id=41, width=44),
+        dict(op="edit_table", slide_id=90, id=100, x=38),
+        dict(
+            op="edit_table",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=1, expected="Old", value="R")],
+        ),
+        dict(
+            op="edit_table",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=5, expected="Same", value="R")],
+        ),
+        dict(
+            op="edit_table",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=3, expected=12, value="R")],
+        ),
+        dict(op="activate"),
+        dict(op="add_slide", activate=True),
+    ],
+)
+def test_invalid_batch_never_writes(example, op):
+    before = _sha(example)
+    with pytest.raises(ValueError, match="Operation 2"):
+        apply(example, dict(op="add_slide"), op)
+    assert before == _sha(example)
+    api._commit.assert_not_called()
+
+
+def test_stale_and_post_write_guard(example):
+    with pytest.raises(ValueError, match="Stale"):
+        api.execute(str(example), ops=[dict(op="add_slide")], expected="stale", dry=False)
+    api._commit.assert_not_called()
+    initial = api._state.return_value
+    api._state.side_effect = [initial] * 3 + [ValueError("closed")]
+    reply = api.execute(str(example), ops=[dict(op="add_slide")], expected=_sha(example), dry=False)
+    assert reply["changed"] and not reply["verified"] and "warning" in reply
+    api._commit.assert_called_once()
+
+
+def test_table_text_numbers_and_geometry(example):
+    cells = [
+        dict(row=1, column=j, expected=a, value=b)
+        for j, a, b in [(1, "Same", "独立"), (3, 12, -1.25), (4, True, False)]
+    ]
+    result = apply(
+        example,
+        dict(
+            op="edit_table",
+            slide_id=95,
+            id=100,
+            cells=cells,
+            x=100,
+            column_widths=[dict(index=1, points=90)],
+            row_heights=[dict(index=1, points=48)],
+        ),
+    )
+    t = result["pages"][0]["tables"][0]
+    assert t["cells"] == [["独立", "Same", -1.25, False, None]]
+    assert t["read_only_cells"] == [[1, 5]] and (t["x"], t["width"], t["height"]) == (100, 410, 48)
+    result = apply(
+        example,
+        dict(
+            op="edit_table",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=1, expected="独立", value="Final")],
+        ),
+    )
+    assert result["pages"][0]["tables"][0]["cells"][0][:2] == ["Final", "Same"]
+
+
+@pytest.mark.parametrize("value", [0, 1.25, -4.7, 1e-23, 1e90])
+def test_decimal_round_trip(value):
+    assert decimal_value(number128(value)) == value
+
+
+def test_images_and_independent_resource_copy(example, tmp_path, monkeypatch):
+    p = tmp_path / "i.png"
+    p.write_bytes(b"\x89PNG\r\n\x1a\nfixture")
+    mock = Mock(return_value=CompletedProcess([], 0, "pixelWidth: 140\npixelHeight: 70\n", ""))
+    monkeypatch.setattr(deck_images.subprocess, "run", mock)
+    image = apply(
+        example, dict(op="add_image", slide_id=90, x=10, y=20, width=90, image_path=str(p))
+    )["results"][0]
+    assert image["height"] == 45
+    duplicate = apply(example, dict(op="duplicate_slide", slide_id=90))
+    page = duplicate["pages"][0]
+    copied = page["images"][0]
+    assert copied["id"] != image["id"] and copied["filename"] == image["filename"]
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        ids = {r.uid for r in deck.page(90)}
+        for r in deck.page(page["slide_id"]):
+            assert not ids.intersection(refs(r))
+            if r.kind == 3005:
+                assert integer(one(one(r.body, 1), 2)) == page["slide_id"]
+    p.write_bytes(b"\xff\xd8\xfffixture\xff\xd9")
+    apply(
+        example,
+        dict(op="replace_image", slide_id=90, id=image["id"], image_path=str(p), height=80),
+        dict(op="edit_image", slide_id=90, id=image["id"], x=25),
+    )
+    apply(example, dict(op="delete_image", slide_id=90, id=image["id"]))
+    with ZipFile(example) as z:
+        assert z.read("Data/" + copied["filename"]).endswith(b"fixture")
+        assert "Data/" + image["filename"] in z.namelist()
+    apply(example, dict(op="delete_slide", slide_id=page["slide_id"]))
+    with ZipFile(example) as z:
+        assert "Data/" + copied["filename"] not in z.namelist()
+
+
+def test_strong_data_map_reference_and_duplicate_asset_guard():
+    from keynote_mcp.utils.equation_archive import validate_metadata
+
+    data = field(4, link(7) + field(2, b"x" * 20))
+    meta = new_record(2, 11006, link(100) + field(10, link(98)) + data, field(5, vint(98)))
+    records = [meta, new_record(98, 11015, b"")]
+    validate_metadata(records)
+    meta.update(link(200) + field(10, link(200)) + data)
+    with pytest.raises(ValueError, match="metadata map"):
+        validate_metadata(records)
+    meta.update(link(200) + field(10, link(98)) + data + field(4, link(8) + field(2, b"x" * 20)))
+    with pytest.raises(ValueError, match="Duplicate resource"):
+        validate_metadata(records)
+
+
+def test_same_image_reuses_one_asset(example, tmp_path, monkeypatch):
+    img = tmp_path / "img.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nplaceholder")
+    monkeypatch.setattr(
+        deck_images.subprocess,
+        "run",
+        Mock(return_value=CompletedProcess([], 0, "pixelWidth: 10\npixelHeight: 5\n", "")),
+    )
+    add = dict(op="add_image", slide_id=90, x=0, y=0, image_path=str(img))
+    results = apply(example, add, dict(add, x=30))["results"]
+    assert results[0]["filename"] == results[1]["filename"]
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        assert len(list(values(deck.meta.body, 4))) == 1
+        assert len(list(values(one(deck.comps[90], 7), 2))) == 2
+    apply(example, dict(op="delete_image", slide_id=90, id=results[0]["id"]))
+    with ZipFile(example) as z:
+        assert "Data/" + results[1]["filename"] in z.namelist()
+
+
+def test_render_failure_blocks_commit(example, monkeypatch):
+    before = _sha(example)
+    monkeypatch.setattr(api, "render_pages", Mock(side_effect=ValueError("Renderer unavailable")))
+    with pytest.raises(ValueError, match="Renderer unavailable"):
+        apply(example, dict(op="add_slide"))
+    assert _sha(example) == before
+    api._commit.assert_not_called()
+
+
+async def test_file_only_export(example, monkeypatch, tmp_path):
+    from keynote_mcp.tools import slide_preview
+
+    before = _sha(example)
+
+    def fake(cmd, **kwargs):
+        assert cmd[:3] == ["/usr/bin/qlmanage", "-p", "-o"]
+        with ZipFile(cmd[4]) as z:
+            d = Deck(z)
+            assert [i["skipped"] for i in d.summary()["slides"]] == [True, False, True]
+        output = Path(cmd[3]) / "preview.key.qlpreview"
+        output.mkdir()
+        (output / "Preview.html").write_text('<img src="Attachment5.pdf">')
+        (output / "Attachment5.pdf").write_bytes(b"%PDF-1.7\n%%EOF")
+
+    monkeypatch.setattr(slide_preview.subprocess, "run", fake)
+    target = tmp_path / "export.pdf"
+    args = dict(file_path=str(example), slide_number=2, output_path=str(target))
+    result = await KeynoteMCPServer()._dispatch("export_native_slide", args)
+    assert json.loads(result[0].text)["sha256"] == before == _sha(example)
+    assert target.read_bytes().startswith(b"%PDF-")
+    with pytest.raises(ValueError, match="new PDF"):
+        slide_preview.export_page(**args)
+
+
+async def test_saved_only_is_explicit_and_never_opens_or_replaces(example, tmp_path):
+    server = KeynoteMCPServer()
+    reply = await server._dispatch(
+        "inspect_native_deck", dict(file_path=str(example), saved_only=True)
+    )
+    info = json.loads(reply[0].text)
+    assert info["document_id"] is None
+    output = tmp_path / "separate.key"
+    op = dict(
+        file_path=str(example),
+        operations=[dict(op="add_slide")],
+        expected_sha256=info["sha256"],
+        output_path=str(output),
+    )
+    await server._dispatch("edit_native_deck", op)
+    assert not output.exists()
+    result = await server._dispatch("edit_native_deck", dict(op, dry_run=False))
+    reply = json.loads(result[0].text)
+    assert reply["verified"] and not reply["changed"]
+    assert _sha(example) == info["sha256"] and _sha(output) == reply["output_sha256"]
+    with pytest.raises(ValueError, match=r"new \.key"):
+        await server._dispatch("edit_native_deck", dict(op, dry_run=False))
+    api._commit.assert_not_called()
+    api._state.assert_not_called()
+
+
+def test_live_reload_waits_for_native_count_and_position(example):
+    before = api._state.return_value
+    api._state.side_effect = [before] * 4 + [("open", -1, "2", "3"), ("open", -1, "2", "4")]
+    result = apply(example, dict(op="add_slide", position=1))
+    assert result["verified"]
+    assert api._state.call_count == 6
+    api._commit.assert_called_once()
+
+
+def test_native_count_never_updates_does_not_reapply(example):
+    before = api._state.return_value
+    api._state.side_effect = lambda *_: before
+    result = api.execute(
+        str(example), ops=[dict(op="add_slide")], expected=_sha(example), dry=False
+    )
+    assert result["changed"] and not result["verified"] and "warning" in result
+    api._commit.assert_called_once()
+
+
+def test_stale_native_count_blocks_commit(example):
+    api._state.return_value = ("open", -1, "1", "2")
+    with pytest.raises(ValueError, match="still loading"):
+        apply(example, dict(op="add_slide"))
+    api._commit.assert_not_called()

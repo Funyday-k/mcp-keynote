@@ -150,7 +150,7 @@ def test_garbage_tool_call_returns_error_and_server_survives(server):
     response = server.recv()
     assert response["id"] == 5
     tools = response["result"]["tools"]
-    assert len(tools) == 11
+    assert len(tools) == 14
     assert "select_slide" not in {tool["name"] for tool in tools}
     assert server.proc.poll() is None, "server process died"
 

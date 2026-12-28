@@ -1,4 +1,4 @@
-"""The two background editing interfaces."""
+"""Background editing interfaces."""
 
 from .equations import EquationTools
 from .layout import LayoutTools

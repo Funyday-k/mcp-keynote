@@ -6,5 +6,7 @@
 | Insert floating math or edit existing formulas | In place | New output |
 | Insert inline math at an anchor | In place | Unavailable |
 | Edit text, shapes and layers | One slide per batch | Unavailable |
+| Manage slides, images and existing tables | [Preview and apply](NATIVE_DECK.md) | New output on request |
+| Export a single saved slide | New PDF | New PDF |
 
-All [11 tools](TOOL_MATRIX.md) run in the background. Deck creation, table edits, builds, slide selection and export are unavailable.
+All [14 tools](TOOL_MATRIX.md) run in the background. Creating a presentation, adding tables, builds and slide selection remain unavailable.

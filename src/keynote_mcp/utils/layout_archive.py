@@ -16,6 +16,7 @@ from .equation_archive import (
     slide_part,
     slides,
     uid_entry,
+    validate_metadata,
 )
 from .inline_equations import utf16_len
 from .iwa import Record, check, encode, field, integer, one, real, replace, values, vint
@@ -331,9 +332,8 @@ class Layout:
                     if ref not in links:
                         new += field(6, ref)
             meta = replace(meta, 3, new, old)
-        self.meta.update(
-            replace(replace(meta, 1, self.next_id), 10, replace(one(meta, 10), 1, self.next_id))
-        )
+        self.meta.update(replace(meta, 1, self.next_id))
+        validate_metadata(self.metadata)
         result[META] = encode(self.metadata)
         return result
 

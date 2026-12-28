@@ -76,10 +76,14 @@ def _operation_schema() -> Op:
     return {"type": "object", "oneOf": variants}
 
 
-def _stage(z: ZipFile, candidate: Path, changes: dict[str, bytes]) -> None:
+def _stage(
+    z: ZipFile, candidate: Path, changes: dict[str, bytes], removed: set[str] | None = None
+) -> None:
     check(len(z.namelist()) == len(set(z.namelist())), "Duplicate archive members")
     with ZipFile(candidate, "x", compression=ZIP_DEFLATED) as dest:
         for item in z.infolist():
+            if removed and item.filename in removed:
+                continue
             if item.filename in changes:
                 dest.writestr(item.filename, changes[item.filename])
             else:
@@ -89,6 +93,8 @@ def _stage(z: ZipFile, candidate: Path, changes: dict[str, bytes]) -> None:
                 ):
                     while chunk := src.read(1024 * 1024):
                         dst.write(chunk)
+        for name in changes.keys() - set(z.namelist()):
+            dest.writestr(name, changes[name])
 
 
 def _run(path: Path, page: int, operations: list[Op] | None, expected: str, preview: bool) -> Op:

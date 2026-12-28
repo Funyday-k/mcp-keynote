@@ -9,6 +9,9 @@ from keynote_mcp.server import KeynoteMCPServer
 from keynote_mcp.utils import ParameterError
 
 EXPECTED = {
+    "export_native_slide",
+    "inspect_native_deck",
+    "edit_native_deck",
     "list_native_presentations",
     "inspect_native_slide",
     "edit_native_slide",
