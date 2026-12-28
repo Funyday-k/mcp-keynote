@@ -58,8 +58,10 @@ jobs:
           for name in live_equations equation_renderer table_worker; do
             clang -arch arm64 -arch x86_64 -fobjc-arc -framework Cocoa -framework ScriptingBridge \
               "$name.m" -o "$RUNNER_TEMP/$name"
-            lipo -verify_arch arm64 "$RUNNER_TEMP/$name"
-            lipo -verify_arch x86_64 "$RUNNER_TEMP/$name"
+            archs=$(lipo -archs "$RUNNER_TEMP/$name")
+            echo "$name $archs"
+            grep -qw arm64 <<< "$archs"
+            grep -qw x86_64 <<< "$archs"
           done
 
       - name: Run unit tests with coverage
