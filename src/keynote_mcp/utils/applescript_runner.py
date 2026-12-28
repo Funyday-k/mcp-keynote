@@ -24,7 +24,7 @@ on run argv
                     if modified of d then error "Unsaved edits in Keynote. Save before using background equations."
                     set pg to current slide of d
                     set currentNumber to slide number of pg
-                    if pageIndex is 0 then return (id of d as text) & "|-1|" & currentNumber & "||"
+                    if pageIndex is 0 then return (id of d as text) & "|-1|" & currentNumber & "|" & (count of slides of d) & "|"
                     if pageIndex > (count of slides of d) then error "Invalid slide number."
                     if currentNumber is not pageIndex then return (id of d as text) & "|-1|" & currentNumber & "||"
                     set stateInfo to (id of d as text) & "|" & (count of images of pg) & "|"

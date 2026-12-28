@@ -8,3 +8,5 @@
 See [capabilities](CAPABILITY_MATRIX.md) and [verification](FIDELITY_REPORT.md).
 
 Archive references include [TSWPArchives](https://github.com/obriensp/iWorkFileFormat/blob/master/iWorkFileInspector/iWorkFileInspector/Messages/Proto/TSWPArchives.proto) and [TSDArchives](https://github.com/obriensp/iWorkFileFormat/blob/master/iWorkFileInspector/iWorkFileInspector/Messages/Proto/TSDArchives.proto).
+
+Slide and table format references include the [Keynote archive definitions](https://github.com/obriensp/iWorkFileFormat/blob/master/iWorkFileInspector/iWorkFileInspector/Messages/Proto/KNArchives.proto) and [numbers-parser](https://github.com/masaccio/numbers-parser). The server uses its own bounded IWA reader.

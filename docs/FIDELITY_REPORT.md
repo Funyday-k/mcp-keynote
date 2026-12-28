@@ -13,3 +13,20 @@ Prior local checks used saved, single-file presentations in Keynote Creator Stud
 Read back the source, object IDs and revision. Check the open document identity and selected slide. For visual claims, compare rendered slides at normal size and inspect line wraps, baselines and clipping at higher zoom.
 
 Unit tests use synthetic archives and renderer doubles. A successful `verified` field covers stored data and document identity. Neither check establishes visual fidelity on another Keynote version.
+
+## Deck operations
+
+An early test caused Keynote to exit while reloading a temporary file. The diagnostics identified duplicate resource digests and an invalid metadata map reference. The corrected writer checks both invariants before committing. The original failure case is rejected.
+
+The corrected file passed archive and Quick Look checks. A 79-slide sample contained 22 native tables. A separate live test used smaller disposable presentations.
+
+### Native reload on Keynote 16.0
+
+The harness launched separate hidden processes with state restoration disabled. It routed state queries to the test PID and verified the temporary path. The editor used its regular file coordinator. The original Keynote process remained running. No test instance took focus or crashed.
+
+- A blank slide, a duplicate and a PNG were added in one write. Keynote reported four pages instead of two in the same document. The original and duplicate matched pixel for pixel in the native PDF.
+- Subsequent batches moved, deleted, reordered and skipped slides, resized and removed an image. A fresh instance reopened the result with three slides. Its two visible pages matched the final PDF.
+- Replacing an image and editing a copied inline equation each changed only the target page in successive native exports.
+- Keynote returned the updated text and number from two cells in a test table. Native exports showed the row and column size changes.
+
+One early read during reordering reported the previous position. The writer now polls document identity, slide count and position after committing once. These checks cover the tested files and version. They do not guarantee compatibility with other versions or shared presentations.

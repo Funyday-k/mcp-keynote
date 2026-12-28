@@ -246,7 +246,7 @@ async def test_background_mode_rejects_direct_ui_calls(monkeypatch):
     server = KeynoteMCPServer()
     names = {tool.name for tool in server.all_tools()}
     assert (
-        len(names) == 11
+        len(names) == 14
         and {"inspect_native_slide", "edit_native_slide", "list_native_presentations"} <= names
     )
     with pytest.raises(ParameterError, match="background-only"):

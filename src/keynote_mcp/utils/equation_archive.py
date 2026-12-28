@@ -123,6 +123,20 @@ def inventory(z: ZipFile, number: int = 0, uid: int = 0) -> list[dict[str, Any]]
     return result
 
 
+def validate_metadata(records: list[Record]) -> None:
+    """A data map is a strong object reference, not an ID counter."""
+    meta = single(records, 11006)
+    maps = [r.uid for r in records if r.kind == 11015]
+    if maps or one(one(meta.header, 2), 5, b""):
+        target = integer(one(meta.body, 10))
+        check(
+            maps == [target] and one(one(meta.header, 2), 5) == vint(target),
+            "Invalid data metadata map. Re-save a known good file in Keynote before editing.",
+        )
+    hashes = [one(a, 2) for a in values(meta.body, 4) if one(a, 2, b"")]
+    check(len(set(hashes)) == len(hashes), "Duplicate resource digest. Refusing to write.")
+
+
 def digest(pdf: bytes) -> bytes:
     return hashlib.sha1(pdf, usedforsecurity=False).digest()
 
@@ -145,7 +159,28 @@ def edit(
         if integer(ref) == resource
         for link in values(ref, 2)
     ]
-    check(owners == [uid], "Shared or ambiguous PDF. Refusing to alter other equations.")
+    check(owners.count(uid) == 1, "Missing or ambiguous PDF owner")
+    if len(owners) > 1:
+        # Only split resources that can be traced to real slides.
+        slides_in_doc = set(slides(z))
+        for comp in values(m, 3):
+            if any(integer(e) == resource for e in values(comp, 7)):
+                check(integer(comp) in slides_in_doc, "Shared PDF has an unknown owner")
+                objects = slide_part(z, integer(comp))[1]
+                actual = {
+                    r.uid
+                    for r in objects
+                    if r.kind == 3005
+                    and one(r.body, 11, b"") == field(1, resource)
+                    and one(r.body, 103, b"")
+                }
+                declared = {
+                    integer(v)
+                    for e in values(comp, 7)
+                    if integer(e) == resource
+                    for v in values(e, 2)
+                }
+                check(declared == actual and bool(actual), "Shared PDF owner mismatch")
     entries = [entry for entry in values(m, 4) if integer(entry) == resource]
     check(len(entries) == 1, "Missing or ambiguous equation resource")
     entry = entries[0]
@@ -172,9 +207,31 @@ def edit(
         b = replace(b, 102, depth)
     else:
         b += field(102, depth)
-    rec.update(replace(b, 103, source.encode()))
+    b = replace(b, 103, source.encode())
     updated = replace(replace(entry, 2, digest(pdf)), 18, len(pdf))
-    meta.update(replace(m, 4, updated, entry))
+    if len(owners) > 1:
+        from .layout_styles import repeated
+
+        new_id = max(integer(v) for v in values(m, 4)) + 1
+        new_name = f"equation-{new_id}.pdf"
+        name = "Data/" + new_name
+        check(name not in z.namelist(), "Equation resource collision")
+        old = next(c for c in values(m, 3) if integer(c) == single(parts, 5).uid)
+        entries = [e for e in values(old, 7) if integer(e) != resource]
+        shared = next(e for e in values(old, 7) if integer(e) == resource)
+        links = [v for v in values(shared, 2) if integer(v) != uid]
+        if links:
+            entries.append(repeated(shared, 2, links))
+        entries.append(field(1, new_id) + field(2, field(1, uid) + field(2, 1)))
+        m = replace(m, 3, repeated(old, 7, entries), old)
+        updated = replace(replace(updated, 1, new_id), 4, new_name.encode())
+        meta.update(m + field(4, updated))
+        info_header = one(rec.header, 2)
+        check(one(info_header, 6) == vint(resource), "Complex shared PDF resource")
+        rec.update(replace(b, 11, field(1, new_id)), replace(info_header, 6, vint(new_id)))
+    else:
+        rec.update(b)
+        meta.update(replace(m, 4, updated, entry))
     return name, pdf
 
 
@@ -343,7 +400,7 @@ def add(
                 13, field(1, tag) + field(2, bytes(minimum)) + field(3, bytes(current))
             )
     m = replace(m, 3, updated, comp)
-    m = replace(replace(m, 1, uid + allocated), 10, replace(one(m, 10), 1, uid + allocated))
+    m = replace(m, 1, uid + allocated)
     asset_info = field(100, field(3, 0) + field(5, 0) + field(7, 0))
     entry = (
         field(1, asset)
@@ -391,6 +448,7 @@ def process(
                 asset, pdf = edit(z, parts, meta, slide_number, object_id, expected_source, source)
             else:
                 object_id, asset, pdf = add(z, parts, meta, source, x, y, font_size, insertion)
+            validate_metadata(metadata)
             changes = {name: encode(parts), META: encode(metadata), asset: pdf}
             with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                 candidate = Path(tmp) / "edited.key"
