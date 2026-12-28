@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from copy import deepcopy
 from typing import Any
 
@@ -12,10 +11,14 @@ from .deck_tables import Table
 from .equation_archive import single
 from .iwa import check, fields, integer, one, values
 from .layout_styles import num, rgb
+from .table_cells import bounds, check_target, formula, merge
 
 STYLE = {"fill", "text_color", "font_name", "font_size", "alignment", "vertical_alignment", "wrap"}
 AXES = {"insert_rows", "delete_rows", "insert_columns", "delete_columns"}
 STRUCTURAL = {
+    "merge_cells": ("slide_id id range", ""),
+    "unmerge_cells": ("slide_id id range", ""),
+    "set_table_formula": ("slide_id id row column expected_formula formula", ""),
     "add_table": (
         "slide_id rows columns x y",
         "name alias values header_rows header_columns row_height column_width",
@@ -82,25 +85,9 @@ def _literal(value: Any) -> Any:
     return value
 
 
-def _range(text: str, rows: int, cols: int) -> str:
-    points = []
-    for item in text.upper().split(":"):
-        match = re.fullmatch("([A-Z]{1,3})([1-9][0-9]{0,4})", item)
-        if not match:
-            raise ValueError("Expected an A1 cell or an A1:C3 range")
-        col = 0
-        for c in match[1]:
-            col = col * 26 + ord(c) - 64
-        points.append((positive(int(match[2]), rows), positive(col, cols)))
-    check(
-        len(points) in (1, 2) and all(a <= b for a, b in zip(points[0], points[-1], strict=True)),
-        "Reversed or invalid range",
-    )
-    return text.upper()
-
-
 def _style(op: Op, t: Op) -> None:
-    op["range"] = _range(op["range"], t["rows"], t["columns"])
+    bounds(op["range"], t["rows"], t["columns"])
+    op["range"] = op["range"].upper()
     check(bool(op.keys() & STYLE), "Supply at least one style property")
     for k in ("fill", "text_color"):
         if k in op:
@@ -201,6 +188,7 @@ def _cells(op: Op, t: Op) -> None:
         j = positive(item["column"], t["columns"]) - 1
         check((i, j) not in seen, "Duplicate cell")
         seen.add((i, j))
+        check_target(t, i + 1, j + 1)
         check([i + 1, j + 1] not in t.get("protected_cells", []), "Unsupported or formula cell")
         current = t["cells"][i][j]
         check(
@@ -256,6 +244,10 @@ class TablePlan:
     def load(self, sid: int) -> list[Op]:
         if sid not in self.tables:
             self.tables[sid] = [t.describe() for t in table_records(self.deck, sid)]
+            for item in self.tables[sid]:
+                item["existing_errors"] = [
+                    [r["row"], r["column"]] for r in item["formula_results"] if r["error"]
+                ]
         return self.tables[sid]
 
     def add(self, op: Op) -> None:
@@ -343,7 +335,14 @@ class TablePlan:
                 sum(x["name"].casefold() == name.casefold() for x in items) == 1,
                 "Ambiguous table name",
             )
-            if kind in AXES:
+            if kind in ("merge_cells", "unmerge_cells"):
+                merge(op, t)
+                self.budget += len(op.get("check_empty", []))
+            elif kind == "set_table_formula":
+                formula(op, t)
+                self.budget += 1
+            elif kind in AXES:
+                check(not t.get("merged_ranges"), "Unmerge cells before changing rows or columns")
                 check(
                     not t.get("protected_cells"),
                     "Cannot verify structural changes to complex cells",
@@ -360,5 +359,6 @@ class TablePlan:
         self.steps.append(op)
         self.results.append(
             dict(op=kind, slide_id=sid, name=name, rows=t["rows"], columns=t["columns"])
+            | {k: op[k] for k in ("range", "row", "column", "formula") if k in op}
         )
         self.changed.add(sid)

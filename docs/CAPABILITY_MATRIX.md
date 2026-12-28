@@ -9,4 +9,4 @@
 | Manage slides, images and native tables | [Preview and apply](NATIVE_DECK.md) | New output on request |
 | Export a single saved slide | New PDF | New PDF |
 
-All [14 tools](TOOL_MATRIX.md) run in the background. Table structure and styling require an isolated Keynote process, including for new output paths. Creating a presentation, builds and slide selection remain unavailable.
+All [14 tools](TOOL_MATRIX.md) run in the background. Borders use the archive directly. Merges, formula source reads, formula writes and range formatting require a hidden Keynote process, including for new output paths. Creating a presentation, builds and slide selection remain unavailable.

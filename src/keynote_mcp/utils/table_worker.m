@@ -45,7 +45,9 @@ static AE *prop(AE *obj, OSType code) {
 static AE *event(OSType code, AE *obj, OSType key, AE *value) {
     require(owned && instance && !instance.terminated && !instance.active && instance.hidden,
             @"Private Keynote unavailable.");
-    AE *event = [AE appleEventWithEventClass:'core'
+    AE *event = [AE appleEventWithEventClass:(code == 'MRGE'   ? 'NMTb'
+                                              : code == 'SpUm' ? 'NmTb'
+                                                               : 'core')
                                      eventID:code
                             targetDescriptor:[AE descriptorWithProcessIdentifier:instance.processIdentifier]
                                     returnID:kAutoGenerateReturnID
@@ -218,10 +220,62 @@ static void duplicate(int page, int destination, int total) {
     [loc setDescriptor:[AE descriptorWithEnumCode:destination > total ? 'afte' : 'befo'] forKeyword:'kpos'];
     event('clon', src, 'insh', [loc coerceToDescriptorType:'insl']);
 }
+static AE *tableSpec(NSDictionary *op) {
+    AE *slide = spec('KnSd', doc, 'indx', number([op[@"page"] intValue]));
+    return spec('NmTb', slide, 'name', [AE descriptorWithString:op[@"name"]]);
+}
+static AE *cellSpec(NSDictionary *op) {
+    NSString *key = address([op[@"row"] intValue], [op[@"column"] intValue]);
+    return spec('NmCl', tableSpec(op), 'name', [AE descriptorWithString:key]);
+}
+static NSString *normalized(NSString *source) {
+    NSString *s = [source.uppercaseString stringByReplacingOccurrencesOfString:@" " withString:@""];
+    s = [s stringByReplacingOccurrencesOfString:@"×" withString:@"*"];
+    s = [s stringByReplacingOccurrencesOfString:@"÷" withString:@"/"];
+    return [s stringByReplacingOccurrencesOfString:@"−" withString:@"-"];
+}
+static void setFormula(SBObject *table, NSDictionary *op) {
+    AE *target = cellSpec(op);
+    AE *before = get(prop(target, 'NMCf'));
+    id expected = op[@"expected_formula"];
+    if (expected == NSNull.null)
+        require(before.typeCodeValue == 'msng' && get(prop(target, 'NMCv')).typeCodeValue == 'msng',
+                @"Expected an empty cell.");
+    else
+        require([before.stringValue isEqual:expected],
+                @"Formula changed. Inspect the native source again.");
+    id source = op[@"formula"];
+    BOOL clear = source == NSNull.null;
+    cell(table, [op[@"row"] intValue], [op[@"column"] intValue], clear ? @"" : source);
+    AE *after = get(prop(target, 'NMCf'));
+    if (clear)
+        require(after.typeCodeValue == 'msng' && get(prop(target, 'NMCv')).typeCodeValue == 'msng',
+                @"Keynote did not clear the cell.");
+    else
+        require([normalized(after.stringValue) isEqual:normalized(source)],
+                @"Keynote did not accept the requested formula.");
+}
+static void readFormulas(NSArray *queries) {
+    NSMutableArray *results = [NSMutableArray array];
+    for (NSDictionary *query in queries) {
+        guard();
+        require(correctFile(), @"Staging document changed.");
+        AE *source = get(prop(cellSpec(query), 'NMCf'));
+        require([source.stringValue hasPrefix:@"="], @"Missing formula source.");
+        [results addObject:source.stringValue];
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:results options:0 error:nil];
+    require(data != nil, @"Formula readback failed.");
+    [NSFileHandle.fileHandleWithStandardOutput writeData:data];
+}
 static void perform(NSDictionary *job) {
     SBObject *document = [app elementArrayWithCode:'docu'][0];
     SBElementArray *slides = [document elementArrayWithCode:'KnSd'];
     require(slides.count == [job[@"count"] unsignedIntegerValue], @"Slide count mismatch.");
+    if (job[@"queries"]) {
+        readFormulas(job[@"queries"]);
+        return;
+    }
     int selected = [job[@"selected"] intValue];
     if (!selected)
         selected = get(prop(get(prop(doc, 'crsl')), 'KSdN')).int32Value;
@@ -277,11 +331,23 @@ static void perform(NSDictionary *job) {
         } else {
             t = [tables objectWithName:op[@"name"]];
             require(t && [[t valueForKey:@"name"] isEqual:op[@"name"]], @"Unknown table.");
-            if ([action isEqual:@"style_table"])
+            if ([action isEqual:@"merge_cells"] || [action isEqual:@"unmerge_cells"]) {
+                AE *table = tableSpec(op);
+                for (NSString *key in op[@"check_empty"]) {
+                    guard();
+                    AE *target = spec('NmCl', table, 'name', [AE descriptorWithString:key]);
+                    require(get(prop(target, 'NMCv')).typeCodeValue == 'msng' &&
+                                get(prop(target, 'NMCf')).typeCodeValue == 'msng',
+                            @"Merge would overwrite a cell.");
+                }
+                AE *range = spec('NmCR', table, 'name', [AE descriptorWithString:op[@"range"]]);
+                event([action isEqual:@"merge_cells"] ? 'MRGE' : 'SpUm', range, 0, nil);
+            } else if ([action isEqual:@"set_table_formula"])
+                setFormula(t, op);
+            else if ([action isEqual:@"style_table"])
                 style(t, op);
             else if ([action isEqual:@"set_table_cells"]) {
-                AE *slide = spec('KnSd', doc, 'indx', number(p));
-                AE *table = spec('NmTb', slide, 'name', [AE descriptorWithString:op[@"name"]]);
+                AE *table = tableSpec(op);
                 for (NSDictionary *entry in op[@"cells"]) {
                     int row = [entry[@"row"] intValue], col = [entry[@"column"] intValue];
                     AE *target = spec('NmCl', table, 'name', [AE descriptorWithString:address(row, col)]);

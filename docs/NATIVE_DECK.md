@@ -28,13 +28,14 @@ Live reload was tested in a separate, hidden Keynote 16.0 process. Use saved, lo
 | `delete_slide`, `set_slide_skipped` | Supply `slide_id`. Skipping takes a Boolean `skipped`. Preserve a visible slide. Selected pages cannot be deleted. |
 | `add_image`, `replace_image` | Absolute `image_path` to an upright PNG or JPEG. Add with `x` and `y`. Replace by `id` to keep the frame. |
 | `edit_image`, `delete_image` | Target a top-level image by `id`. Edit `x`, `y`, `width` or `height` in points. A single dimension preserves the frame ratio. |
+| `set_table_borders` | Set [native border runs](#borders) by table ID and A1 range in a direct archive batch. |
 | `edit_table` | Move by `x` or `y`. Set `row_heights` or `column_widths` using arrays of `index` and `points`. Each cell needs `row`, `column`, `expected` and a same-type `value` (text, number or Boolean). |
 
 Only flat slide lists are supported. Complex builds, groups, masks and locked objects can restrict edits. Use the first example with a table-free source slide for duplication.
 
 ## Native tables
 
-Copying or deleting a slide with a table and the operations below use a separate hidden Keynote process. Preview starts no worker. On apply, the worker edits a temporary copy, reads back requested styles and exits. The server validates the archive before updating the open file once. There is no foreground fallback. Keep these operations separate from image edits, `edit_table`, slide moves and blank slide creation.
+Copying or deleting a slide with a table and the operations below use a separate hidden Keynote process. Preview starts no worker. On apply, the worker edits a temporary copy, reads back requested styles and exits. The server validates the archive before updating the open file once. There is no foreground fallback. Keep these operations separate from direct edits such as images, `set_table_borders`, `edit_table` and slide moves.
 
 ```json
 {
@@ -57,13 +58,39 @@ Use a numeric table `id` from inspection or the `alias` of a table just created 
 | `insert_rows`, `insert_columns` | Insert before `index`, or use length + 1 to append. Optional `count` (1–100) and size in `points`. |
 | `delete_rows`, `delete_columns` | Remove `count` entries (default 1) from `index`. Keep a body row and column. |
 | `set_table_cells` | Supply `cells` with `row`, `column`, `expected` and a literal `value`. Use `expected` null only for empty cells. Keynote checks for formulas and confirms blanks. |
+| `merge_cells` | Specify a rectangular A1 `range`. Only the top-left cell may contain a plain value. Stay within a single header, body or footer region. |
+| `unmerge_cells` | Pass one exact range from `merged_ranges`. The top-left cell keeps its content. |
+| `set_table_formula` | Set `row`, `column`, `expected_formula` and `formula`. Use null for the previous source on a blank cell or for the new source to clear an existing formula. |
 | `style_table` | Use an A1 `range` such as `B2` or `A1:D3`. Set `fill` or `text_color` in #RRGGBB, `font_name`, `font_size`, `alignment` (left, center, right, justify), `vertical_alignment` (top, center, bottom) or Boolean `wrap`. |
 
-Use simple top-level tables with up to 10,000 cells. `read_only_cells` applies to direct `edit_table` writes. `protected_cells` identifies unsupported values such as formulas and rich text. Avoid merged regions. Structural edits reject tables with protected values. Automatic playback on open, changed selection or unverifiable saved data stops staging.
+Use top-level tables with up to 10,000 cells. `read_only_cells` applies to direct writes. Update ordinary inputs with `set_table_cells` when formulas need recalculation. Write to a merged cell through its top-left anchor. Row and column changes require unmerged tables without protected values. Automatic playback on open, a changed selection or unverifiable saved data stops staging.
+
+### Cell formulas
+
+Inspect a slide with `inspect_native_deck`. Each table lists `merged_ranges`, `formula_cells` and cached `formula_results`. Add `include_formulas: true` to read the exact Keynote source on a hidden copy (up to 500 formulas per slide). Copy that source into `expected_formula`, including Keynote's multiplication or division symbol. Preview checks the request locally. Apply also checks the current source, Keynote's interpretation and saved errors.
+
+```json
+{
+  "file_path": "/path/to/talk.key",
+  "expected_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "operations": [
+    {"op":"merge_cells","slide_id":90,"id":120,"range":"A1:C1"},
+    {"op":"set_table_formula","slide_id":90,"id":120,"row":2,"column":5,"expected_formula":"=SUM(B2:D2)","formula":"=B2*C2+D2"}
+  ]
+}
+```
+
+Use local A1 references, arithmetic and common numeric functions such as `SUM`, `AVERAGE`, `MIN`, `MAX` and `ROUND`. External references, quoted text and arbitrary functions are unsupported. Literal edits cannot overwrite formulas.
+
+### Borders
+
+In a separate direct batch, use `set_table_borders` with `slide_id`, numeric table `id`, `range`, `edge` and `style`. Choose `top`, `bottom`, `left`, `right`, `outside`, `inside`, `horizontal`, `vertical` or `all`. Horizontal and vertical select internal grid lines. Use `solid`, `dashed` or `dotted` with optional #RRGGBB `color` and `width` in points (0.1–24, default 1). Use `none` alone to hide the line. Outline a whole merged range without drawing through it.
+
+Inspection lists explicit `border_runs`. The one-based `index` selects a row for top or bottom and a column for left or right. `start` and `count` locate the segment along that edge. Later strokes have higher `order`.
 
 ## Saved files
 
-For an explicitly requested separate file, inspect with `saved_only: true` and pass a fresh `output_path` to the edit. Inspection reads the saved archive. Applying a table batch still needs the hidden worker. The returned `changed` flag describes the original. `output_sha256` identifies the result. Omitting `output_path` keeps the normal in-place workflow.
+For an explicitly requested separate file, inspect with `saved_only: true` and pass a fresh `output_path` to the edit. Basic inspection and direct border edits read the saved archive. Exact formula source inspection and structural edits still use the hidden worker. The returned `changed` flag describes the original. `output_sha256` identifies the result. Omitting `output_path` keeps the normal in-place workflow.
 
 ## Single-slide PDF
 
