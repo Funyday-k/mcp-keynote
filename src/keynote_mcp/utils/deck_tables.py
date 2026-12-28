@@ -102,7 +102,7 @@ class Table:
             return one(self.entries[int.from_bytes(cell[12:16], "little")], 3).decode()
         if typ == 2 and flags & 31 == 1 and len(cell) >= 28:
             return decimal_value(cell[12:28])
-        if typ == 5 and flags & 31 == 2 and len(cell) >= 20:
+        if typ in (5, 6) and flags & 31 == 2 and len(cell) >= 20:
             return bool(struct.unpack_from("<d", cell, 12)[0])
         raise ValueError("Unsupported cell type")
 

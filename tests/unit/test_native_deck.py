@@ -634,3 +634,20 @@ def test_table_state_change_during_staging_blocks_commit(example, monkeypatch):
     with pytest.raises(ValueError, match="Selection changed"):
         apply(example, dict(op="style_table", slide_id=95, id=100, range="A1", fill="#445566"))
     api._commit.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_keynote_boolean_storage_and_number_coercion(example, value):
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        from keynote_mcp.utils.table_plan import table_records
+
+        t = table_records(deck, 95)[0]
+        raw = bytes.fromhex("050600000000000002100400") + struct.pack("<d", float(value))
+        assert t.value(raw) is value
+        plan = api.TablePlan(
+            deck, [dict(op="style_table", slide_id=95, id=100, range="A1", font_size=18)], 80
+        )
+        plan.tables[95][0]["cells"][0][3] = 1.0
+        with pytest.raises(ValueError, match="data differs"):
+            api.confirm(plan, deck)

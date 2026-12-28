@@ -204,6 +204,10 @@ static void cell(SBObject *t, int row, int col, id value) {
     if (value == NSNull.null)
         return;
     SBObject *c = [[t elementArrayWithCode:'NmCl'] objectWithName:address(row, col)];
+    // ScriptingBridge sends JSON Booleans as numbers. Keynote parses these
+    // literals into native Boolean cells. Archive readback checks the type.
+    if (CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())
+        value = [value boolValue] ? @"TRUE" : @"FALSE";
     setChecked(c, @"value", value);
 }
 static void duplicate(int page, int destination, int total) {
