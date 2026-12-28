@@ -281,10 +281,17 @@ class Table:
                 )
         if op.get("cells"):
             info = self.describe()
-            check(
-                not (info["formula_cells"] and one(self.store, 6, b"")),
-                "Use set_table_cells so Keynote recalculates formulas",
-            )
+            # Even a plain input table can feed formulas on another slide.
+            for model in self.deck.read(CALC):
+                if model.kind != 6001:
+                    continue
+                ref = one(one(model.body, 4), 6, b"")
+                if ref:
+                    formulas = self.component(integer(ref), 6005)
+                    check(
+                        not any(values(formulas.body, 3)),
+                        "Use set_table_cells so Keynote recalculates dependent formulas",
+                    )
             for target in op["cells"]:
                 check_target(info, target["row"], target["column"])
         for cell in op.get("cells", []):

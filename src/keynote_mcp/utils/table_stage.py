@@ -56,17 +56,23 @@ def serialize(source: Path, destination: Path | None, digest: str, job: Op) -> l
                 "Private Keynote staging failed. " + (reason[-1][:220] if reason else "No reply.")
             )
         check(staged.is_file() and not staged.is_symlink(), "Expected a single-file staging result")
-        if destination is None:
+        count = (
+            len(job["queries"])
+            if destination is None
+            else 2 * sum(len(op.get("references", [])) for op in job["steps"])
+        )
+        data = []
+        if count:
             data = json.loads(result.stdout)
             check(
                 isinstance(data, list)
-                and len(data) == len(job["queries"])
+                and len(data) == count
                 and all(isinstance(x, str) and x.startswith("=") for x in data),
                 "Unexpected formula reply",
             )
-            return list(data)
-        shutil.copyfile(staged, destination)
-        return []
+        if destination is not None:
+            shutil.copyfile(staged, destination)
+        return list(data)
 
 
 def read_formulas(path: Path, digest: str, deck: Deck, page: int, tables: list[Op]) -> None:
@@ -122,6 +128,7 @@ def preview(plan: TablePlan) -> Op:
                                 "header_rows",
                                 "merged_ranges",
                                 "formula_cells",
+                                "fill_candidates",
                                 "header_columns",
                             )
                         }
@@ -189,6 +196,16 @@ def confirm(plan: TablePlan, saved: Deck) -> dict[int, int]:
             t = matches[0]
             data = t.describe()
             validate_formula_positions(item, data)
+            extra = [
+                x
+                for x in data["formula_cells"]
+                if x in item.get("fill_candidates", []) and x not in item.get("formula_cells", [])
+            ]
+            if extra:
+                plan.filled.append(dict(slide_id=sid, id=t.obj.uid, cells=extra))
+            if item.get("formula_results", []) != data["formula_results"]:
+                plan.changed.add(token)
+                saved.validate_slide(sid)
             check(
                 data["rows"] == item["rows"]
                 and data["columns"] == item["columns"]
@@ -209,7 +226,10 @@ def confirm(plan: TablePlan, saved: Deck) -> dict[int, int]:
             if token < 0:
                 check(item["id"] != t.obj.uid, "Duplicate reused a table ID")
             check(
-                all(data[key] == item[key] for key in ("header_rows", "header_columns")),
+                all(
+                    data[key] == item.get(key, 0)
+                    for key in ("header_rows", "header_columns", "footer_rows")
+                ),
                 "Table header mismatch",
             )
             for key in ("row_heights", "column_widths"):

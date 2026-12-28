@@ -268,7 +268,24 @@ static void readFormulas(NSArray *queries) {
     require(data != nil, @"Formula readback failed.");
     [NSFileHandle.fileHandleWithStandardOutput writeData:data];
 }
+static void changeMerge(NSDictionary *op, NSString *region, BOOL merge) {
+    guard();
+    AE *range = spec('NmCR', tableSpec(op), 'name', [AE descriptorWithString:region]);
+    event(merge ? 'MRGE' : 'SpUm', range, 0, nil);
+}
+static NSArray *sources(NSArray *queries, NSString *position) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *pair in queries) {
+        guard();
+        AE *target = spec('NmCl', tableSpec(pair), 'name', [AE descriptorWithString:pair[position]]);
+        NSString *text = get(prop(target, 'NMCf')).stringValue;
+        require([text hasPrefix:@"="], @"Keynote lost a formula during resize.");
+        [out addObject:text];
+    }
+    return out;
+}
 static void perform(NSDictionary *job) {
+    NSMutableArray *audit = [NSMutableArray array];
     SBObject *document = [app elementArrayWithCode:'docu'][0];
     SBElementArray *slides = [document elementArrayWithCode:'KnSd'];
     require(slides.count == [job[@"count"] unsignedIntegerValue], @"Slide count mismatch.");
@@ -340,8 +357,7 @@ static void perform(NSDictionary *job) {
                                 get(prop(target, 'NMCf')).typeCodeValue == 'msng',
                             @"Merge would overwrite a cell.");
                 }
-                AE *range = spec('NmCR', table, 'name', [AE descriptorWithString:op[@"range"]]);
-                event([action isEqual:@"merge_cells"] ? 'MRGE' : 'SpUm', range, 0, nil);
+                changeMerge(op, op[@"range"], [action isEqual:@"merge_cells"]);
             } else if ([action isEqual:@"set_table_formula"])
                 setFormula(t, op);
             else if ([action isEqual:@"style_table"])
@@ -359,6 +375,9 @@ static void perform(NSDictionary *job) {
                     cell(t, row, col, entry[@"value"]);
                 }
             } else {
+                NSArray *before = sources(op[@"references"], @"from");
+                for (NSString *region in op[@"split_ranges"])
+                    changeMerge(op, region, NO);
                 BOOL rows = [action hasSuffix:@"_rows"];
                 SBElementArray *axis = [t elementArrayWithCode:rows ? 'NMRw' : 'NMCo'];
                 int index = [op[@"index"] intValue] - 1;
@@ -379,6 +398,13 @@ static void perform(NSDictionary *job) {
                 require(axis.count == [op[@"sizes"] count], @"Table axis count mismatch.");
                 for (NSUInteger k = 0; k < axis.count; k++)
                     setChecked(axis[k], rows ? @"height" : @"width", op[@"sizes"][k]);
+                for (NSString *region in op[@"restore_ranges"])
+                    changeMerge(op, region, YES);
+                NSArray *after = sources(op[@"references"], @"to");
+                for (NSUInteger k = 0; k < before.count; k++) {
+                    [audit addObject:before[k]];
+                    [audit addObject:after[k]];
+                }
             }
         }
         require([[t valueForKey:@"rowCount"] isEqual:op[@"rows"]] &&
@@ -393,6 +419,11 @@ static void perform(NSDictionary *job) {
     event('save', doc, 0, nil);
     guard();
     require(!get(prop(doc, 'imod')).booleanValue && correctFile(), @"Staging save incomplete.");
+    if (audit.count) {
+        NSData *data = [NSJSONSerialization dataWithJSONObject:audit options:0 error:nil];
+        require(data != nil, @"Reference readback failed.");
+        [NSFileHandle.fileHandleWithStandardOutput writeData:data];
+    }
 }
 int main(void) {
     @autoreleasepool {

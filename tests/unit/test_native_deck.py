@@ -523,7 +523,7 @@ def test_table_slide_preview_preserves_identity(example):
         new_table(values=[[1, 2, 3, 4]]),
         new_table(slide_id=95, name="example"),
         new_table(alias="bad\nname"),
-        dict(op="insert_columns", slide_id=95, id=100, index=1),
+        dict(op="insert_columns", slide_id=95, id=100, index=7),
         dict(op="style_table", slide_id=95, id=100, range="A1"),
         dict(op="style_table", slide_id=95, id=100, range="A1", fill="red"),
         dict(op="style_table", slide_id=95, id=100, range="A1:C2", font_size=20),
@@ -719,7 +719,7 @@ def test_split_formula_replace_and_clear(example):
         [cell_op("unmerge_cells", range="A3:C3")],
         [cell_op("merge_cells", range="A3:B3"), cell_op("merge_cells", range="B3:C3")],
         [cell_op("merge_cells", range="A3:B3"), equation("=1+1", column=2)],
-        [cell_op("merge_cells", range="A3:B3"), cell_op("insert_rows", index=2)],
+        [cell_op("merge_cells", range="A3:B3"), cell_op("insert_rows", index=6)],
         [equation("=C3+1")],
         [equation("=SUM(A3:C3)")],
         [equation("=SUM(B2:C4)")],
@@ -849,4 +849,68 @@ def test_direct_border_roundtrip_preserves_adjacent_runs(example, monkeypatch):
 def test_bad_borders_fail_closed(example, kwargs):
     with pytest.raises(ValueError, match="Operation"):
         apply(example, border(**kwargs))
+    api._commit.assert_not_called()
+
+
+def test_formula_table_resize_dry_run_shifts_protection(example, monkeypatch):
+    worker = Mock(side_effect=AssertionError("preview opened Keynote"))
+    monkeypatch.setattr(api, "serialize", worker)
+    insert = dict(op="insert_columns", slide_id=95, id=100, index=1, count=2)
+    result = plan(example, insert)
+    t = result["pages"][0]["tables"][0]
+    assert t["columns"] == 7 and t["formula_cells"] == [[1, 7]]
+    with pytest.raises(ValueError, match="formula cell"):
+        plan(
+            example,
+            insert,
+            dict(
+                op="set_table_cells",
+                slide_id=95,
+                id=100,
+                cells=[dict(row=1, column=7, expected=None, value=14)],
+            ),
+        )
+    with ZipFile(example) as z:
+        table_plan = api.TablePlan(Deck(z), [insert], 80)
+    pair = table_plan.job["steps"][0]["references"][0]
+    assert (pair["from"], pair["to"], pair["local"]) == ("E1", "G1", True)
+    worker.assert_not_called()
+
+
+def test_cross_slide_merge_and_resize_with_new_aliases(example):
+    steps = [
+        new_table(name="Inputs", values=[["Group"], [12, 4], [8, 3]]),
+        cell_op("merge_cells", range="A1:C1"),
+        equation("=SUM(A2:B2)", row=2),
+        new_table(slide_id=80, name="Totals", alias="out", values=[]),
+        dict(
+            op="set_table_formula",
+            slide_id=80,
+            id="out",
+            row=2,
+            column=2,
+            formula="=SUM(Inputs::B2:B3)",
+            expected_formula=None,
+        ),
+        cell_op("insert_columns", index=2),
+    ]
+    result = plan(example, *steps)
+    source = next(p for p in result["pages"] if p["slide_id"] == 90)["tables"][0]
+    assert source["merged_ranges"] == ["A1:D1"] and source["formula_cells"] == [[2, 4]]
+    with ZipFile(example) as z:
+        batch = api.TablePlan(Deck(z), steps, 80)
+    edit = batch.steps[-1]
+    assert edit["split_ranges"] == ["A1:C1"] and edit["restore_ranges"] == ["A1:D1"]
+    assert any(
+        not x["local"] and x["page"] == 1 and x["name"] == "Totals" for x in edit["references"]
+    )
+    api._commit.assert_not_called()
+
+
+def test_worker_reference_mismatch_blocks_commit(example, monkeypatch):
+    before = _sha(example)
+    monkeypatch.setattr(api, "serialize", Mock(return_value=["=A1", "=A1"]))
+    with pytest.raises(ValueError, match="adjustment"):
+        apply(example, dict(op="insert_columns", slide_id=95, id=100, index=1))
+    assert before == _sha(example)
     api._commit.assert_not_called()

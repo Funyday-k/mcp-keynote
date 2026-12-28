@@ -63,7 +63,7 @@ Use a numeric table `id` from inspection or the `alias` of a table just created 
 | `set_table_formula` | Set `row`, `column`, `expected_formula` and `formula`. Use null for the previous source on a blank cell or for the new source to clear an existing formula. |
 | `style_table` | Use an A1 `range` such as `B2` or `A1:D3`. Set `fill` or `text_color` in #RRGGBB, `font_name`, `font_size`, `alignment` (left, center, right, justify), `vertical_alignment` (top, center, bottom) or Boolean `wrap`. |
 
-Use top-level tables with up to 10,000 cells. `read_only_cells` applies to direct writes. Update ordinary inputs with `set_table_cells` when formulas need recalculation. Write to a merged cell through its top-left anchor. Row and column changes require unmerged tables without protected values. Automatic playback on open, a changed selection or unverifiable saved data stops staging.
+Use top-level tables with up to 10,000 cells. `read_only_cells` applies to direct writes. Write to a merged cell through its top-left anchor. Use `set_table_cells` for literal changes whenever the presentation contains formulas, even if the input table has none of its own. Automatic playback on open, a changed selection or unverifiable saved data stops staging.
 
 ### Cell formulas
 
@@ -80,7 +80,26 @@ Inspect a slide with `inspect_native_deck`. Each table lists `merged_ranges`, `f
 }
 ```
 
-Use local A1 references, arithmetic and common numeric functions such as `SUM`, `AVERAGE`, `MIN`, `MAX` and `ROUND`. External references, quoted text and arbitrary functions are unsupported. Literal edits cannot overwrite formulas.
+Use local A1 addresses or a unique table name followed by `::`, even when the source is on another slide of the same file. Examples include `=Inputs::C3`, `=SUM(Input Data::B2:B5)` and `=Inputs::$E$6+Totals::B3`. Use the table's actual name, not a batch alias. Names may contain letters, digits, underscores and spaces and must start with a letter or underscore. Supported expressions include arithmetic and common numeric functions. External files, quoted strings and arbitrary functions are unsupported.
+
+### Resizing tables with formulas
+
+Use `insert_rows`, `delete_rows`, `insert_columns` and `delete_columns` as usual. Each index refers to the result of preceding steps. Preview shows planned merge ranges, formula positions and possible native fill locations. Apply checks the actual formula sources.
+
+```json
+{
+  "file_path": "/path/to/talk.key",
+  "expected_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "operations": [
+    {"op":"insert_rows","slide_id":90,"id":120,"index":3},
+    {"op":"insert_columns","slide_id":90,"id":120,"index":2}
+  ]
+}
+```
+
+If table 120 is named `Inputs`, the example shifts `=Inputs::C3` to `=Inputs::D4` and expands a merge from `A2:A4` to `A2:A5`. Absolute references also follow moved cells. The result lists `reference_changes` by step. `auto_filled` identifies any cells Keynote filled next to a formula series. Reinspect before editing those cells.
+
+Keynote temporarily splits intersecting merges on the hidden copy and restores their surviving spans. A single remaining cell needs no merge. A deletion that would leave part of a merge without its populated anchor, break a surviving reference or introduce a calculation error is rejected. Resize batches also reject unsupported protected content and unverifiable formula changes. Reference checks count toward the batch limit of 1,000 edits and checks.
 
 ### Borders
 
