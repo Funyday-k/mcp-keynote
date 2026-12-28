@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Duplicate and delete slides containing native tables. Create and style tables, populate blank cells and insert or delete rows and columns in a hidden Keynote process. The open file receives a single coordinated write.
+
 - Added deck inspection, batch slide operations, raster editing, native table updates and single-slide PDF export.
 - Preserve the metadata map reference and reuse identical media. Validate resource ownership and render staged deck edits before committing.
 - Check the native slide count and selected position after a write. Allow time for reload without replaying the edit.

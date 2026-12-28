@@ -181,8 +181,8 @@ def test_slide_tree_and_selection(example):
     [
         dict(op="delete_slide", slide_id=80),
         dict(op="move_slide", slide_id=80, position=9),
-        dict(op="delete_slide", slide_id=95),
-        dict(op="duplicate_slide", slide_id=95),
+        dict(op="delete_slide", slide_id=404),
+        dict(op="duplicate_slide", slide_id=404),
         dict(op="reorder_slides", slide_ids=[80, 90, 90]),
         dict(op="edit_image", slide_id=90, id=41, width=44),
         dict(op="edit_table", slide_id=90, id=100, x=38),
@@ -418,3 +418,236 @@ def test_stale_native_count_blocks_commit(example):
     with pytest.raises(ValueError, match="still loading"):
         apply(example, dict(op="add_slide"))
     api._commit.assert_not_called()
+
+
+def plan(path, *ops):
+    return api.execute(str(path), ops=list(ops), expected=_sha(path))
+
+
+def new_table(**kwargs):
+    return dict(
+        dict(
+            op="add_table",
+            slide_id=90,
+            alias="t",
+            rows=3,
+            columns=3,
+            x=15,
+            y=25,
+            header_rows=1,
+            values=[["Label", "N", None], ["A", 12, True]],
+        ),
+        **kwargs,
+    )
+
+
+def test_table_batch_preview_never_starts_keynote(example, monkeypatch):
+    worker = Mock(side_effect=AssertionError("Unexpected launch"))
+    monkeypatch.setattr(api, "serialize", worker)
+    result = plan(
+        example,
+        new_table(),
+        dict(
+            op="style_table",
+            slide_id=90,
+            id="t",
+            range="a1:c1",
+            fill="#184062",
+            text_color="#FFFFFF",
+            font_name="Helvetica",
+            font_size=20,
+            alignment="center",
+            vertical_alignment="top",
+            wrap=True,
+        ),
+        dict(op="insert_rows", slide_id=90, id="t", index=2, count=2, points=60),
+        dict(op="delete_rows", slide_id=90, id="t", index=3),
+        dict(op="insert_columns", slide_id=90, id="t", index=4, points=200),
+        dict(op="delete_columns", slide_id=90, id="t", index=3),
+        dict(
+            op="set_table_cells",
+            slide_id=90,
+            id="t",
+            cells=[dict(row=2, column=3, expected=None, value=4.5)],
+        ),
+    )
+    t = result["pages"][0]["tables"][0]
+    assert t["row_heights"] == [44, 60, 44, 44] and t["column_widths"] == [160, 160, 200]
+    assert t["cells"] == [["Label", "N", None], [None, None, 4.5], ["A", 12, None], [None] * 3]
+    assert result["dry_run"] and not result["changed"] and t["id"] is None
+    worker.assert_not_called()
+    api._commit.assert_not_called()
+
+
+def test_table_slide_preview_preserves_identity(example):
+    preview = plan(
+        example,
+        dict(op="duplicate_slide", slide_id=95, position=1),
+        dict(op="delete_slide", slide_id=95),
+    )
+    assert [s["slide_id"] for s in preview["deck"]["slides"]] == [None, 80, 90]
+    table = preview["pages"][0]["tables"][0]
+    assert table["id"] is None and table["cells"] == [["Same", "Same", 12, True, None]]
+    assert preview["selected_slide_id"] == 80
+    api._commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        new_table(rows=True),
+        new_table(header_columns=3),
+        new_table(columns=101),
+        new_table(values=[["=1+2"]]),
+        new_table(values=[[float("inf")]]),
+        new_table(values=[[""]]),
+        new_table(values=[[1, 2, 3, 4]]),
+        new_table(slide_id=95, name="example"),
+        new_table(alias="bad\nname"),
+        dict(op="insert_columns", slide_id=95, id=100, index=1),
+        dict(op="style_table", slide_id=95, id=100, range="A1"),
+        dict(op="style_table", slide_id=95, id=100, range="A1", fill="red"),
+        dict(op="style_table", slide_id=95, id=100, range="A1:C2", font_size=20),
+        dict(op="style_table", slide_id=95, id=100, range="C1:A1", font_size=20),
+        dict(op="style_table", slide_id=95, id=100, range="A1;B1", font_size=20),
+        dict(op="style_table", slide_id=95, id=100, range="A1", wrap=1),
+        dict(op="style_table", slide_id=95, id=100, range="A1", alignment="bad"),
+        dict(
+            op="set_table_cells",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=5, expected=None, value=1)],
+        ),
+        dict(
+            op="set_table_cells",
+            slide_id=95,
+            id=100,
+            cells=[dict(row=1, column=4, expected=1, value=2)],
+        ),
+        dict(op="set_table_cells", slide_id=90, id=100, cells=[]),
+    ],
+)
+def test_invalid_table_step_fails_before_staging(example, op, monkeypatch):
+    before = _sha(example)
+    worker = Mock()
+    monkeypatch.setattr(api, "serialize", worker)
+    with pytest.raises(ValueError, match="Operation 1"):
+        apply(example, op)
+    assert before == _sha(example)
+    worker.assert_not_called()
+    api._commit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        new_table(),
+        dict(op="add_slide"),
+        dict(op="delete_slide", slide_id=80),
+        dict(op="delete_rows", slide_id=90, id="t", index=2, count=2),
+        dict(op="insert_columns", slide_id=90, id="t", index=5),
+        dict(op="insert_rows", slide_id=95, id="t", index=1),
+        dict(op="insert_rows", slide_id=90, id="t", index=0),
+        dict(op="insert_rows", slide_id=90, id="t", index=1, count=0),
+        dict(op="delete_columns", slide_id=90, id="t", index=3, count=2),
+    ],
+)
+def test_table_batch_rejects_invalid_second_step(example, step):
+    with pytest.raises(ValueError, match="Operation 2"):
+        plan(example, new_table(), step)
+
+
+def test_table_worker_cannot_commit_an_unmodified_copy_for_structural_edits(example, monkeypatch):
+    def ignore_job(source, dest, digest, job):
+        assert str(source) not in json.dumps(job) and digest == _sha(source)
+        dest.write_bytes(source.read_bytes())
+
+    monkeypatch.setattr(api, "serialize", ignore_job)
+    for op in (
+        new_table(),
+        dict(op="delete_slide", slide_id=95),
+        dict(op="duplicate_slide", slide_id=95),
+    ):
+        with pytest.raises(ValueError, match=r"number of native tables|count mismatch"):
+            apply(example, op)
+    api._commit.assert_not_called()
+
+
+def test_table_staging_temporary_copy_and_cleanup(example, monkeypatch):
+    from keynote_mcp.utils import table_stage
+
+    folders = []
+
+    def run(command, *, cwd, **kwargs):
+        assert (cwd / "Stage.key").read_bytes() == example.read_bytes()
+        assert str(example) not in str(command)
+        if "input" in kwargs:
+            folders.append(cwd)
+            assert json.loads(kwargs["input"])["steps"][0]["page"] == 3
+        return CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr(table_stage.subprocess, "run", run)
+    result = apply(
+        example, dict(op="style_table", slide_id=95, id=100, range="A1:B1", font_size=24)
+    )
+    assert result["results"][0]["id"] == 100 and len(folders) == 1 and not folders[0].exists()
+    api._commit.assert_called_once()
+
+
+def test_table_worker_failure_never_commits(example, monkeypatch):
+    from keynote_mcp.utils import table_stage
+
+    monkeypatch.setattr(
+        table_stage.subprocess,
+        "run",
+        Mock(return_value=CompletedProcess([], 1, b"", b"Isolation lost")),
+    )
+    with pytest.raises(ValueError, match="Isolation lost"):
+        apply(example, new_table())
+    api._commit.assert_not_called()
+
+
+def test_auto_play_never_opens_in_a_worker(example):
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        deck.show.update(deck.show.body + field(18, 1))
+        with pytest.raises(ValueError, match="plays on open"):
+            api.TablePlan(deck, [new_table()], 80)
+
+
+def test_native_table_dimensions_follow_the_actual_grid(example, monkeypatch):
+    from keynote_mcp.utils.deck_tables import Table
+
+    monkeypatch.setattr(Table, "dimensions", lambda _, axis: [90] * 5 if axis == "column" else [52])
+    result = api.execute(str(example), page=3)
+    t = result["page"]["tables"][0]
+    assert (t["width"], t["height"]) == (450, 52)
+    assert t["protected_cells"] == [[1, 5]]
+
+
+def test_table_state_change_during_staging_blocks_commit(example, monkeypatch):
+    def switched(source, dest, *_):
+        dest.write_bytes(source.read_bytes())
+        api._state.return_value = ("open", -1, "2", "3")
+
+    monkeypatch.setattr(api, "serialize", switched)
+    with pytest.raises(ValueError, match="Selection changed"):
+        apply(example, dict(op="style_table", slide_id=95, id=100, range="A1", fill="#445566"))
+    api._commit.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_keynote_boolean_storage_and_number_coercion(example, value):
+    with ZipFile(example) as z:
+        deck = Deck(z)
+        from keynote_mcp.utils.table_plan import table_records
+
+        t = table_records(deck, 95)[0]
+        raw = bytes.fromhex("050600000000000002100400") + struct.pack("<d", float(value))
+        assert t.value(raw) is value
+        plan = api.TablePlan(
+            deck, [dict(op="style_table", slide_id=95, id=100, range="A1", font_size=18)], 80
+        )
+        plan.tables[95][0]["cells"][0][3] = 1.0
+        with pytest.raises(ValueError, match="data differs"):
+            api.confirm(plan, deck)

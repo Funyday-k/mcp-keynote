@@ -17,6 +17,8 @@ from ..utils.deck_tables import Table
 from ..utils.equation_archive import single
 from ..utils.iwa import check, integer, one, values
 from ..utils.live_equations import _commit, _compile, _sha, _state, document_lock
+from ..utils.table_plan import STRUCTURAL, TablePlan, needs_worker
+from ..utils.table_stage import confirm, preview, serialize
 from .layout import _stage
 from .slide_preview import export_page, render_pages
 
@@ -61,9 +63,32 @@ def _schema() -> Op:
         row_heights=sizes,
         cells=items(dict(row=positive, column=positive, expected=value, value=value)),
     )
+    literal = {"type": ["string", "number", "boolean", "null"]}
+    string = {"type": "string", "minLength": 1}
+    table_props: Op = dict(
+        rows=positive,
+        columns=positive,
+        header_rows={"type": "integer", "minimum": 0, "maximum": 5},
+        header_columns={"type": "integer", "minimum": 0, "maximum": 5},
+        index=positive,
+        count=positive,
+        alias=string,
+        name=string,
+        id={"oneOf": [positive, string]},
+        cells=items(dict(row=positive, column=positive, expected=literal, value=value)),
+        values=dict(type="array", items=dict(type="array", items=literal)),
+        wrap={"type": "boolean"},
+        range=string,
+        fill=string,
+        text_color=string,
+        font_name=string,
+        alignment={"enum": ["left", "right", "center", "justify"]},
+        vertical_alignment={"enum": ["top", "center", "bottom"]},
+    )
     variants = []
-    for action, (required, optional) in OPS.items():
-        args = {k: props.get(k, {"type": "number"}) for k in (required + " " + optional).split()}
+    for action, (required, optional) in (OPS | STRUCTURAL).items():
+        fields = props | table_props if action in STRUCTURAL else props
+        args = {k: fields.get(k, {"type": "number"}) for k in (required + " " + optional).split()}
         args["op"] = {"const": action, "type": "string"}
         variants.append(
             dict(
@@ -209,27 +234,32 @@ def run(
                 "File changed during inspection",
             )
             return reply
-        results = []
-        for index, op in enumerate(ops, 1):
-            try:
-                results.append(apply(deck, op, selected))
-            except (
-                TypeError,
-                KeyError,
-                ValueError,
-                IndexError,
-                OverflowError,
-                StopIteration,
-            ) as exc:
-                raise ValueError(f"Operation {index} rejected: {exc}") from exc
-        reply.update(
-            dry_run=dry,
-            deck=deck.summary(),
-            results=results,
-            pages=[details(deck, i) for i in sorted(deck.affected)],
-        )
-        changes = deck.changes()
-        members = (set(z.namelist()) - deck.removed) | changes.keys()
+        plan = TablePlan(deck, ops, selected) if needs_worker(deck, ops) else None
+        if plan is not None:
+            reply.update(dry_run=dry, **preview(plan))
+            changes: dict[str, bytes] = {}
+        else:
+            results = []
+            for index, op in enumerate(ops, 1):
+                try:
+                    results.append(apply(deck, op, selected))
+                except (
+                    TypeError,
+                    KeyError,
+                    ValueError,
+                    IndexError,
+                    OverflowError,
+                    StopIteration,
+                ) as exc:
+                    raise ValueError(f"Operation {index} rejected: {exc}") from exc
+            reply.update(
+                dry_run=dry,
+                deck=deck.summary(),
+                results=results,
+                pages=[details(deck, i) for i in sorted(deck.affected)],
+            )
+            changes = deck.changes()
+            members = (set(z.namelist()) - deck.removed) | changes.keys()
         check(
             (state is None or _state(path, 0) == state) and _sha(path) == digest,
             "Document changed during planning",
@@ -241,7 +271,27 @@ def run(
             tempfile.TemporaryDirectory(prefix="kn-coord-") as build,
         ):
             candidate = Path(tmp) / "candidate.key"
-            _stage(z, candidate, changes, deck.removed)
+            if plan is None:
+                _stage(z, candidate, changes, deck.removed)
+            else:
+                serialize(path, candidate, digest, plan.job)
+                with ZipFile(candidate) as staged:
+                    saved = Deck(staged)
+                    mapping = confirm(plan, saved)
+                    affected = {mapping[token] for token in plan.changed}
+                    reply.update(
+                        deck=saved.summary(),
+                        results=plan.results,
+                        pages=[details(saved, i) for i in sorted(affected)],
+                    )
+                    members = set(staged.namelist())
+                    deck.order = saved.order
+                    deck.affected = affected
+                check(
+                    state is None or _state(path, 0) == state,
+                    "Selection changed during table staging",
+                )
+
             verify(candidate, reply, changes, members)
             pages = {deck.order.index(i) + 1 for i in deck.affected}
             if not pages:
@@ -349,7 +399,7 @@ class NativeDeckTools:
             ),
             Tool(
                 name="edit_native_deck",
-                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. Table values must retain type. Set dry_run=false only for intended writes.",
+                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. For native table structure use add_table, insert_rows, delete_rows, insert_columns, delete_columns, set_table_cells or style_table. Use A1 ranges, one-based index and an inspected table id or new alias. Structural writes require a hidden Keynote staging instance. Keep them separate from direct archive operations. Set dry_run=false only for intended writes.",
                 inputSchema=dict(
                     type="object",
                     required=["file_path", "expected_sha256", "operations"],
@@ -360,7 +410,7 @@ class NativeDeckTools:
                         output_path=dict(
                             type="string",
                             minLength=1,
-                            description="Only on explicit request, write a new .key from disk without contacting Keynote. Omit for in-place editing.",
+                            description="Only on explicit request, write a new .key from disk. Table operations still require hidden staging. Omit for in-place editing.",
                         ),
                         operations=dict(type="array", minItems=1, maxItems=100, items=_schema()),
                     ),
