@@ -17,8 +17,9 @@ from ..utils.deck_tables import Table
 from ..utils.equation_archive import single
 from ..utils.iwa import check, integer, one, values
 from ..utils.live_equations import _commit, _compile, _sha, _state, document_lock
+from ..utils.table_borders import EDGES, STYLES, borders, edit_borders
 from ..utils.table_plan import STRUCTURAL, TablePlan, needs_worker
-from ..utils.table_stage import confirm, preview, serialize
+from ..utils.table_stage import confirm, preview, read_formulas, serialize
 from .layout import _stage
 from .slide_preview import export_page, render_pages
 
@@ -33,6 +34,7 @@ OPS = {
     "replace_image": ("slide_id id image_path", "x y width height"),
     "edit_image": ("slide_id id", "x y width height"),
     "delete_image": ("slide_id id", ""),
+    "set_table_borders": ("slide_id id range edge style", "width color"),
     "edit_table": ("slide_id id", "cells x y column_widths row_heights"),
 }
 
@@ -55,6 +57,10 @@ def _schema() -> Op:
     props: Op = dict(
         slide_id=positive,
         id=positive,
+        range={"type": "string", "minLength": 1},
+        edge={"enum": list(EDGES)},
+        style={"enum": list(STYLES)},
+        color={"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
         position=positive,
         skipped=dict(type="boolean"),
         slide_ids=dict(type="array", minItems=1, uniqueItems=True, items=positive),
@@ -66,6 +72,10 @@ def _schema() -> Op:
     literal = {"type": ["string", "number", "boolean", "null"]}
     string = {"type": "string", "minLength": 1}
     table_props: Op = dict(
+        row=positive,
+        column=positive,
+        formula={"type": ["string", "null"], "pattern": "^=", "maxLength": 2048},
+        expected_formula={"type": ["string", "null"], "pattern": "^="},
         rows=positive,
         columns=positive,
         header_rows={"type": "integer", "minimum": 0, "maximum": 5},
@@ -117,7 +127,13 @@ def details(deck: Deck, sid: int) -> Op:
     for i in ids:
         if i in external:
             try:
-                tables.append(Table(deck, sid, external[i]).describe())
+                table = Table(deck, sid, external[i])
+                data = table.describe()
+                try:
+                    data["border_runs"] = borders(table)
+                except (KeyError, ValueError):
+                    data["borders_read_only"] = True
+                tables.append(data)
             except (KeyError, ValueError) as exc:
                 tables.append(dict(id=i, read_only=True, reason=str(exc)))
         elif i in local:
@@ -155,13 +171,16 @@ def apply(deck: Deck, op: Op, selected: int) -> Op:
             check(type(op[k]) is int and op[k] > 0, "Expected a positive integer")
     if "skipped" in op:
         check(type(op["skipped"]) is bool, "Expected a Boolean")
-    if action == "edit_table":
+    if action in ("edit_table", "set_table_borders"):
         sid = op["slide_id"]
         sl = single(deck.page(sid), 5)
         check(op["id"] in [integer(v) for v in values(sl.body, 7)], "Table is not on this slide")
         matches = [r for r in deck.read(CALC) if r.kind == 6000 and r.uid == op["id"]]
         check(len(matches) == 1, "Unknown table")
-        return Table(deck, sid, matches[0]).edit(op)
+        table = Table(deck, sid, matches[0])
+        if action == "set_table_borders":
+            return edit_borders(table, op)
+        return table.edit(op)
     if action.endswith("_image"):
         return edit_image(deck, op)
     return deck.slide_op(op, selected)
@@ -193,9 +212,14 @@ def run(
     dry: bool,
     saved_only: bool = False,
     output: Path | None = None,
+    include_formulas: bool = False,
 ) -> Op:
     check(path.is_file() and path.suffix.lower() == ".key", "Use a saved, open .key file")
     check(type(dry) is bool and type(page) is int and page >= 0, "Invalid preview or page")
+    check(
+        type(include_formulas) is bool and (not include_formulas or (page > 0 and ops is None)),
+        "Formula inspection requires a slide_number",
+    )
     check(type(saved_only) is bool, "Invalid saved_only flag")
     if output is not None:
         check(
@@ -229,6 +253,8 @@ def run(
             reply["deck"] = deck.summary()
             if page:
                 reply["page"] = details(deck, deck.order[page - 1])
+                if include_formulas:
+                    read_formulas(path, digest, deck, page, reply["page"]["tables"])
             check(
                 (state is None or _state(path, 0) == state) and _sha(path) == digest,
                 "File changed during inspection",
@@ -344,6 +370,7 @@ def execute(
     dry: bool = True,
     saved_only: bool = False,
     output_path: str | None = None,
+    include_formulas: bool = False,
 ) -> Op:
     with document_lock():
         try:
@@ -355,6 +382,7 @@ def execute(
                 dry,
                 saved_only,
                 Path(output_path).expanduser().absolute() if output_path is not None else None,
+                include_formulas,
             )
         except BadZipFile as exc:
             raise ValueError("Expected a single-file Keynote archive") from exc
@@ -389,17 +417,22 @@ class NativeDeckTools:
                     properties=dict(
                         file_path=path,
                         slide_number=dict(type="integer", minimum=1),
+                        include_formulas=dict(
+                            type="boolean",
+                            default=False,
+                            description="Read exact formula sources for one slide from a hidden Keynote copy. Requires slide_number.",
+                        ),
                         saved_only=dict(
                             type="boolean",
                             default=False,
-                            description="Read saved archive without contacting Keynote.",
+                            description="Skip live document checks. Explicit formula source inspection still requires a hidden process.",
                         ),
                     ),
                 ),
             ),
             Tool(
                 name="edit_native_deck",
-                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. For native table structure use add_table, insert_rows, delete_rows, insert_columns, delete_columns, set_table_cells or style_table. Use A1 ranges, one-based index and an inspected table id or new alias. Structural writes require a hidden Keynote staging instance. Keep them separate from direct archive operations. Set dry_run=false only for intended writes.",
+                description="Preview or apply a coordinated batch on an open file. Use stable slide_id from inspect_native_deck. Positions, rows and columns start at 1. add_slide creates a blank slide inheriting the source slide master. Supply absolute PNG/JPEG paths. For native table structure use add_table, insert_rows, delete_rows, insert_columns, delete_columns, set_table_cells or style_table. Use merge_cells or unmerge_cells with an exact A1 range. set_table_formula requires row, column, formula and expected_formula (null for an empty cell, otherwise exact source from include_formulas). Use A1 ranges, one-based index and an inspected table id or new alias. Structural writes require a hidden Keynote staging instance. Keep them separate from direct archive operations including set_table_borders (range, edge, style, optional width in points and #RRGGBB color). Set dry_run=false only for intended writes.",
                 inputSchema=dict(
                     type="object",
                     required=["file_path", "expected_sha256", "operations"],
@@ -425,9 +458,19 @@ class NativeDeckTools:
         return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     async def inspect_native_deck(
-        self, file_path: str, slide_number: int = 0, saved_only: bool = False
+        self,
+        file_path: str,
+        slide_number: int = 0,
+        saved_only: bool = False,
+        include_formulas: bool = False,
     ) -> list[TextContent]:
-        result = await asyncio.to_thread(execute, file_path, slide_number, saved_only=saved_only)
+        result = await asyncio.to_thread(
+            execute,
+            file_path,
+            slide_number,
+            saved_only=saved_only,
+            include_formulas=include_formulas,
+        )
         return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
 
     async def edit_native_deck(

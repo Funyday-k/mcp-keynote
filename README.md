@@ -1,6 +1,6 @@
 # Keynote MCP
 
-Edit slides, images, tables, native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server checks the open document and coordinates the file write. [Native table operations](docs/NATIVE_DECK.md#native-tables) use a separate hidden Keynote process on a temporary file. No simulated clicks or keystrokes are used.
+Edit slides, images, tables, native equations, text and shapes in a saved Keynote presentation while you work in another app. Live edits update the open file in place. The server checks the open document and coordinates the file write. [Table borders](docs/NATIVE_DECK.md#borders) are written directly to the archive. Merges, cell formulas and structural edits use a separate hidden Keynote process on a temporary file. No simulated clicks or keystrokes are used.
 
 ## Set up background mode
 

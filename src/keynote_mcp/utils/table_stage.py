@@ -10,10 +10,11 @@ from pathlib import Path
 from .deck_archive import Deck, Op
 from .iwa import check, integer, one
 from .live_equations import _sha
+from .table_cells import validate_formula_positions
 from .table_plan import TablePlan, table_records
 
 
-def serialize(source: Path, destination: Path, digest: str, job: Op) -> None:
+def serialize(source: Path, destination: Path | None, digest: str, job: Op) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="keynote-tables-") as folder:
         root = Path(folder).resolve()
         staged = root / "Stage.key"
@@ -55,7 +56,37 @@ def serialize(source: Path, destination: Path, digest: str, job: Op) -> None:
                 "Private Keynote staging failed. " + (reason[-1][:220] if reason else "No reply.")
             )
         check(staged.is_file() and not staged.is_symlink(), "Expected a single-file staging result")
+        if destination is None:
+            data = json.loads(result.stdout)
+            check(
+                isinstance(data, list)
+                and len(data) == len(job["queries"])
+                and all(isinstance(x, str) and x.startswith("=") for x in data),
+                "Unexpected formula reply",
+            )
+            return list(data)
         shutil.copyfile(staged, destination)
+        return []
+
+
+def read_formulas(path: Path, digest: str, deck: Deck, page: int, tables: list[Op]) -> None:
+    queries = []
+    results = []
+    for table in tables:
+        for item in table.get("formula_results", []):
+            name = table["name"]
+            check(
+                name and sum(t.get("name", "").casefold() == name.casefold() for t in tables) == 1,
+                "Ambiguous table name",
+            )
+            queries.append(dict(page=page, name=name, row=item["row"], column=item["column"]))
+            results.append(item)
+    if queries:
+        check(len(queries) <= 500, "Too many formulas on this page")
+        plan = TablePlan(deck, [], 0)
+        sources = serialize(path, None, digest, dict(count=plan.job["count"], queries=queries))
+        for result, source in zip(results, sources, strict=True):
+            result["formula"] = source
 
 
 def preview(plan: TablePlan) -> Op:
@@ -89,6 +120,8 @@ def preview(plan: TablePlan) -> Op:
                                 "column_widths",
                                 "row_heights",
                                 "header_rows",
+                                "merged_ranges",
+                                "formula_cells",
                                 "header_columns",
                             )
                         }
@@ -155,6 +188,7 @@ def confirm(plan: TablePlan, saved: Deck) -> dict[int, int]:
             check(len(matches) == 1, "Unexpected saved table identity")
             t = matches[0]
             data = t.describe()
+            validate_formula_positions(item, data)
             check(
                 data["rows"] == item["rows"]
                 and data["columns"] == item["columns"]

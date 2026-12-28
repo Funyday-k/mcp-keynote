@@ -10,6 +10,7 @@ from .deck_archive import CALC, Deck, Op, unique
 from .iwa import Record, check, field, integer, one, real, replace, values
 from .layout_geometry import frame, placed
 from .layout_styles import num
+from .table_cells import check_target, merged_ranges
 
 
 def number128(value: int | float) -> bytes:
@@ -189,11 +190,27 @@ class Table:
         grid = []
         blocked = []
         protected = []
+        formulas = []
+        results = []
         for i in range(1, self.rows + 1):
             row = []
             for j in range(1, self.cols + 1):
                 try:
                     raw = self.cell(i, j)[3]
+                    flags = int.from_bytes(raw[8:12], "little")
+                    if flags & 0x200:
+                        formulas.append([i, j])
+                        result: Op = dict(
+                            row=i, column=j, error=raw[1] == 8 or bool(flags & 0x800), value=None
+                        )
+                        results.append(result)
+                        if not result["error"]:
+                            try:
+                                result["value"] = self.value(
+                                    raw[:8] + (flags & ~0x200).to_bytes(4, "little") + raw[12:]
+                                )
+                            except (ValueError, KeyError):
+                                result["unsupported_result"] = True
                     try:
                         row.append(self.value(raw))
                     except (ValueError, KeyError):
@@ -213,7 +230,11 @@ class Table:
         geometry = asdict(frame(self.drawable, b""))
         if len(widths) == self.cols and len(heights) == self.rows:
             geometry.update(width=sum(widths), height=sum(heights))
-        return dict(
+        info = dict(
+            formula_cells=formulas,
+            formula_results=results,
+            footer_rows=integer(self.model.body, 11) if one(self.model.body, 11, b"") else 0,
+            merged_ranges=merged_ranges(self.model.body, self.store, self.rows, self.cols),
             header_rows=integer(self.model.body, 9) if one(self.model.body, 9, b"") else 0,
             header_columns=integer(self.model.body, 10) if one(self.model.body, 10, b"") else 0,
             column_widths=widths,
@@ -228,6 +249,8 @@ class Table:
             locked=bool(integer(self.drawable, 5)),
             **geometry,
         )
+
+        return info
 
     def edit(self, op: Op) -> Op:
         check(not integer(self.drawable, 5), "Locked table")
@@ -256,6 +279,14 @@ class Table:
                     and len(set(indices)) == len(indices),
                     "Duplicate or invalid table index",
                 )
+        if op.get("cells"):
+            info = self.describe()
+            check(
+                not (info["formula_cells"] and one(self.store, 6, b"")),
+                "Use set_table_cells so Keynote recalculates formulas",
+            )
+            for target in op["cells"]:
+                check_target(info, target["row"], target["column"])
         for cell in op.get("cells", []):
             self.write(cell)
         if any(k in op for k in ("x", "y", "column_widths", "row_heights")):

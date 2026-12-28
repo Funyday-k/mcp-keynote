@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Merge and split cells, inspect and edit native table formulas, and change borders on an A1 range. Keynote recalculates dependent cells in the hidden worker.
+
 - Duplicate and delete slides containing native tables. Create and style tables, populate blank cells and insert or delete rows and columns in a hidden Keynote process. The open file receives a single coordinated write.
 
 - Added deck inspection, batch slide operations, raster editing, native table updates and single-slide PDF export.

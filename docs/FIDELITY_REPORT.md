@@ -35,4 +35,10 @@ A hidden Keynote 16.0 instance kept the test file open while separate workers pr
 
 Inserting a copy before the selected page moved its position from 2 to 3 and back after deletion. Another test populated a blank cell, inserted a column before it and appended a row. The value moved from B2 to C2. A two-table test caught Boolean values being serialized as numbers. With the corrected worker, the stored cells retained their Boolean type and the rendered table showed TRUE and FALSE. The original process remained running and Keynote never became the active app during these checks.
 
+### Cell editing on Keynote 16.0
+
+A hidden instance kept a two-slide fixture open. A second process merged A1:C1 and set three formulas. Replacing a sum with a product plus an offset changed 12 to 14. Changing a referenced input recalculated 49 to 59. A stale source, division by zero and a destructive merge were rejected without changing the file digest.
+
+Direct archive edits added an outline, a dashed divider and dotted inner lines. After unmerging, the worker filled a released cell and cleared one formula. Replacing part of a divider preserved both ends. Native exports of both pages matched after reopening the merged and split states. The monitor detected no Keynote activation or change to the original process.
+
 One early read during reordering reported the previous position. The writer now polls document identity, slide count and position after committing once. These checks cover the tested files and version. They do not guarantee compatibility with other versions or shared presentations.

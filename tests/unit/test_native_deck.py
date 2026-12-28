@@ -96,7 +96,26 @@ def example(tmp_path, monkeypatch):
         model = field(4, store) + field(6, 1) + field(7, 5) + field(8, b"Example")
         geo = field(1, pair(10, 11)) + field(2, pair(400, 45)) + field(3, 3) + field(4, 0.0)
         table = field(1, field(1, geo) + field(2, link(95)) + field(5, 0)) + field(2, link(105))
-        z.writestr(CALC, encode([new_record(100, 6000, table), new_record(105, 6001, model)]))
+        model += field(49, link(106))
+        sidecar = field(1, 2) + field(2, 5) + field(3, 1)
+        meta += field(
+            3,
+            link(110)
+            + field(2, b"CalculationEngine")
+            + uid_entry(100)
+            + uid_entry(105)
+            + uid_entry(106),
+        )
+        z.writestr(
+            CALC,
+            encode(
+                [
+                    new_record(100, 6000, table),
+                    new_record(105, 6001, model, field(5, vint(106))),
+                    new_record(106, 6305, sidecar),
+                ]
+            ),
+        )
         z.writestr(DOC, encode(doc))
         z.writestr(
             STYLES,
@@ -651,3 +670,183 @@ def test_keynote_boolean_storage_and_number_coercion(example, value):
         plan.tables[95][0]["cells"][0][3] = 1.0
         with pytest.raises(ValueError, match="data differs"):
             api.confirm(plan, deck)
+
+
+def cell_op(op, **kw):
+    return dict(op=op, slide_id=90, id="t", **kw)
+
+
+def equation(source, expected=None, row=3, column=3):
+    return cell_op(
+        "set_table_formula", row=row, column=column, formula=source, expected_formula=expected
+    )
+
+
+def test_merge_and_formula_preview_is_local(example, monkeypatch):
+    worker = Mock(side_effect=AssertionError("unexpected worker"))
+    monkeypatch.setattr(api, "serialize", worker)
+    add = new_table(values=[["Heading"], [2, 4]])
+    result = plan(example, add, cell_op("merge_cells", range="a1:c1"), equation("=SUM(A2:B2)"))
+    t = result["pages"][0]["tables"][0]
+    assert t["merged_ranges"] == ["A1:C1"] and t["formula_cells"] == [[3, 3]]
+    assert result["results"][-1]["formula"] == "=SUM(A2:B2)"
+    assert result["dry_run"]
+    worker.assert_not_called()
+    api._commit.assert_not_called()
+
+
+def test_split_formula_replace_and_clear(example):
+    result = plan(
+        example,
+        new_table(values=[]),
+        cell_op("merge_cells", range="A2:B3"),
+        cell_op("unmerge_cells", range="A2:B3"),
+        equation("=1+1"),
+        equation("=A2*B2", "=1+1"),
+        equation(None, "=A2*B2"),
+    )
+    t = result["pages"][0]["tables"][0]
+    assert t["merged_ranges"] == [] and t["formula_cells"] == []
+
+
+@pytest.mark.parametrize(
+    "ops",
+    [
+        [cell_op("merge_cells", range="A1:C1")],
+        [cell_op("merge_cells", range="A1:A2")],
+        [cell_op("merge_cells", range="A3")],
+        [cell_op("merge_cells", range="B3:D3")],
+        [cell_op("unmerge_cells", range="A3:C3")],
+        [cell_op("merge_cells", range="A3:B3"), cell_op("merge_cells", range="B3:C3")],
+        [cell_op("merge_cells", range="A3:B3"), equation("=1+1", column=2)],
+        [cell_op("merge_cells", range="A3:B3"), cell_op("insert_rows", index=2)],
+        [equation("=C3+1")],
+        [equation("=SUM(A3:C3)")],
+        [equation("=SUM(B2:C4)")],
+        [equation("=A1::A2")],
+        [equation("=1+1", row=True)],
+        [equation("=A1", row=1, column=2)],
+        [equation("SUM(A1:B2)")],
+        [equation("=SUM(A1:B2")],
+        [equation('=HYPERLINK("url")')],
+        [equation("=UNKNOWN(A1)")],
+        [equation("=A1", expected="=1")],
+        [equation(None)],
+        [equation("=1"), equation("=2")],
+        [equation("=1"), cell_op("merge_cells", range="B3:C3")],
+        [
+            equation("=A1"),
+            cell_op("set_table_cells", cells=[dict(row=3, column=3, expected=None, value=9)]),
+        ],
+    ],
+)
+def test_invalid_cell_edit_never_commits(example, monkeypatch, ops):
+    worker = Mock()
+    monkeypatch.setattr(api, "serialize", worker)
+    before = _sha(example)
+    with pytest.raises(ValueError, match="Operation"):
+        apply(example, new_table(), *ops)
+    worker.assert_not_called()
+    api._commit.assert_not_called()
+    assert _sha(example) == before
+
+
+def test_native_merge_store_and_formula_error():
+    from keynote_mcp.utils.table_cells import merged_ranges, validate_formula_positions
+
+    tract = field(3, field(1, 25) + field(2, 27)) + field(4, field(1, 2))
+    node = field(1, 67) + field(40, tract)
+    pair = field(2, field(1, field(1, node)))
+    model = field(47, field(2, field(3, pair)))
+    assert merged_ranges(model, b"", 5, 28) == ["Z3:AB3"]
+    with pytest.raises(ValueError, match="geometry"):
+        merged_ranges(model, b"", 5, 27)
+    data = dict(
+        merged_ranges=[],
+        formula_cells=[[1, 1]],
+        formula_results=[dict(row=1, column=1, error=True)],
+    )
+    with pytest.raises(ValueError, match="produced an error"):
+        validate_formula_positions(data, data)
+    with pytest.raises(ValueError, match="positions"):
+        validate_formula_positions({}, data)
+    with pytest.raises(ValueError, match="merged ranges"):
+        validate_formula_positions(dict(merged_ranges=["A1:C1"]), data)
+
+
+def test_source_reads_are_opt_in_and_page_scoped(example, monkeypatch):
+    from keynote_mcp.utils import table_stage
+
+    def fake(command, **kwargs):
+        if "input" in kwargs:
+            job = json.loads(kwargs["input"])
+            assert job["queries"] == [dict(page=3, name="Example", row=1, column=5)]
+            assert "steps" not in job and str(example) not in str(job)
+        return CompletedProcess(command, 0, b'["=SUM(A1:D1)"]', b"")
+
+    worker = Mock(side_effect=fake)
+    monkeypatch.setattr(table_stage.subprocess, "run", worker)
+    before = _sha(example)
+    with pytest.raises(ValueError, match="slide_number"):
+        api.execute(str(example), saved_only=True, include_formulas=True)
+    info = api.execute(str(example), page=3, saved_only=True)
+    assert "formula" not in info["page"]["tables"][0]["formula_results"][0]
+    worker.assert_not_called()
+    info = api.execute(str(example), page=3, saved_only=True, include_formulas=True)
+    assert info["page"]["tables"][0]["formula_results"][0]["formula"] == "=SUM(A1:D1)"
+    assert worker.call_count == 2 and _sha(example) == before
+    api._commit.assert_not_called()
+
+
+def border(**kwargs):
+    return dict(
+        dict(
+            op="set_table_borders",
+            slide_id=95,
+            id=100,
+            range="A1:E1",
+            edge="bottom",
+            style="dashed",
+        ),
+        **kwargs,
+    )
+
+
+def test_direct_border_roundtrip_preserves_adjacent_runs(example, monkeypatch):
+    worker = Mock(side_effect=AssertionError("unexpected worker"))
+    monkeypatch.setattr(api, "serialize", worker)
+    before = plan(example, border(color="#a04433", width=4))
+    assert before["pages"][0]["tables"][0]["border_runs"][0]["color"] == "#A04433"
+    apply(example, border(color="#a04433", width=4))
+    result = apply(example, border(range="B1:D1", style="dotted", width=2))
+    data = result["pages"][0]["tables"][0]
+    assert [(b["start"], b["count"], b["style"]) for b in data["border_runs"]] == [
+        (1, 1, "dashed"),
+        (2, 3, "dotted"),
+        (5, 1, "dashed"),
+    ]
+    apply(example, border(range="C1", style="none"), border(edge="outside", style="solid"))
+    data = api.execute(str(example), page=3)["page"]["tables"][0]
+    assert len(data["border_runs"]) == 4 and all(b["style"] == "solid" for b in data["border_runs"])
+    assert data["cells"][0] == ["Same", "Same", 12, True, None]
+    assert apply(example, border(edge="all"))["results"][0]["segments"] == 8
+    worker.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(width=0),
+        dict(width=True),
+        dict(edge="bad"),
+        dict(style="none", color="#ffffff"),
+        dict(style="bad"),
+        dict(range="C2"),
+        dict(range="A1", edge="inside"),
+        dict(color="white"),
+    ],
+)
+def test_bad_borders_fail_closed(example, kwargs):
+    with pytest.raises(ValueError, match="Operation"):
+        apply(example, border(**kwargs))
+    api._commit.assert_not_called()
